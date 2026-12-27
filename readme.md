@@ -31,10 +31,10 @@ SmartEMS-Tunisia/
 └── home.py                # Page d'accueil
 
 ## ⚙️ Installation
-pip install osmnx networkx folium streamlit streamlit-folium pandas numpy plotly scikit-learn
+py -m pip install -r requirements.txt
 
 ## 🚀 Lancement
-# Page d'accueil
+# Page d'accueil (donne accès aux deux interfaces)
 py -m streamlit run home.py --server.port 8500
 
 # Dashboard dispatcher
@@ -42,6 +42,9 @@ py -m streamlit run dashboard.py --server.port 8501
 
 # Interface chauffeur
 py -m streamlit run driver.py --server.port 8502
+
+## ✅ Tests
+py -m pytest
 
 ## 🛠️ Stack Technique
 | Outil | Rôle |

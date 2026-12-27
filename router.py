@@ -1,96 +1,66 @@
 import osmnx as ox
 import networkx as nx
 
+DEFAULT_TRAVEL_TIME = 60
+
 def get_nearest_node(G, lat, lon):
     return ox.distance.nearest_nodes(G, lon, lat)
 
-def calculate_route(G, origin_lat, origin_lon, dest_lat, dest_lon):
+def _fastest_time(parallel_edges):
+    """Temps du tronçon le plus rapide entre deux noeuds voisins"""
+    return min(d.get("travel_time", DEFAULT_TRAVEL_TIME) for d in parallel_edges.values())
+
+def calculate_route(G, origin_lat, origin_lon, dest_lat, dest_lon, blocked_edges=()):
     """
-    Calcule la route la plus rapide entre deux points
+    Calcule la route la plus rapide entre deux points.
+    Les edges bloqués sont ignorés dans les deux sens. Retourne None si aucune route.
     """
+    blocked = set(blocked_edges) | {(v, u) for u, v in blocked_edges}
     origin_node = get_nearest_node(G, origin_lat, origin_lon)
     dest_node   = get_nearest_node(G, dest_lat, dest_lon)
 
+    def weight(u, v, parallel_edges):
+        # None = edge invisible pour NetworkX
+        return None if (u, v) in blocked else _fastest_time(parallel_edges)
+
     try:
-        route = nx.astar_path(
-            G,
-            origin_node,
-            dest_node,
-            weight="travel_time"
-        )
-
-        total_time = sum(
-            G[route[i]][route[i+1]][0].get("travel_time", 60)
-            for i in range(len(route) - 1)
-        )
-
-        return {
-            "route": route,
-            "travel_time_seconds": total_time,
-            "travel_time_minutes": round(total_time / 60, 2)
-        }
-
+        route = nx.astar_path(G, origin_node, dest_node, weight=weight)
     except nx.NetworkXNoPath:
         return None
 
+    total_time = sum(_fastest_time(G[u][v]) for u, v in zip(route, route[1:]))
+    return {
+        "route": route,
+        "travel_time_seconds": total_time,
+        "travel_time_minutes": round(total_time / 60, 2)
+    }
 
-def reroute(G, current_lat, current_lon, dest_lat, dest_lon, blocked_edges=[]):
+def edge_ahead(G, route, lat, lon):
+    """
+    Tronçon de la route situé juste devant la position actuelle,
+    ou None si l'ambulance est déjà à destination
+    """
+    distances = [
+        ox.distance.great_circle(lat, lon, G.nodes[n]["y"], G.nodes[n]["x"])
+        for n in route
+    ]
+    i = distances.index(min(distances))
+    return (route[i], route[i + 1]) if i + 1 < len(route) else None
+
+def crossroads_near_middle(G, route):
+    """
+    Noeud de la route le plus proche du milieu où un détour est possible.
+    Sert à simuler la position de l'ambulance (pas de GPS dans la démo).
+    """
+    middle = (len(route) - 1) // 2
+    candidates = [
+        i for i in range(len(route) - 1)
+        if len(set(G.successors(route[i])) - set(route[max(i - 1, 0):i])) >= 2
+    ]
+    return route[min(candidates, key=lambda i: abs(i - middle), default=middle)]
+
+def reroute(G, current_lat, current_lon, dest_lat, dest_lon, blocked_edges=()):
     """
     Recalcule une nouvelle route en évitant les edges bloqués
     """
-    # Crée une copie du graphe pour ne pas modifier l'original
-    G_temp = G.copy()
-
-    # Supprime tous les edges bloqués dans les deux sens
-    for u, v in blocked_edges:
-        if G_temp.has_edge(u, v):
-            G_temp.remove_edge(u, v)
-        if G_temp.has_edge(v, u):
-            G_temp.remove_edge(v, u)
-
-    # Trouve les noeuds les plus proches
-    origin_node = get_nearest_node(G_temp, current_lat, current_lon)
-    dest_node   = get_nearest_node(G_temp, dest_lat, dest_lon)
-
-    try:
-        route = nx.astar_path(
-            G_temp,
-            origin_node,
-            dest_node,
-            weight="travel_time"
-        )
-
-        total_time = sum(
-            G_temp[route[i]][route[i+1]][0].get("travel_time", 60)
-            for i in range(len(route) - 1)
-        )
-
-        return {
-            "route": route,
-            "travel_time_seconds": total_time,
-            "travel_time_minutes": round(total_time / 60, 2)
-        }
-
-    except nx.NetworkXNoPath:
-        # Si aucun chemin trouvé, essaie avec Dijkstra
-        try:
-            route = nx.dijkstra_path(
-                G_temp,
-                origin_node,
-                dest_node,
-                weight="travel_time"
-            )
-
-            total_time = sum(
-                G_temp[route[i]][route[i+1]][0].get("travel_time", 60)
-                for i in range(len(route) - 1)
-            )
-
-            return {
-                "route": route,
-                "travel_time_seconds": total_time,
-                "travel_time_minutes": round(total_time / 60, 2)
-            }
-        except:
-            return None
-            
+    return calculate_route(G, current_lat, current_lon, dest_lat, dest_lon, blocked_edges)

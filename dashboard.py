@@ -5,7 +5,7 @@ import pandas as pd
 from streamlit_folium import st_folium
 from map_loader import load_tunis_map
 from triage_scorer import calculate_triage_score
-from dispatcher import dispatch
+from dispatcher import dispatch, dispatch_all
 from router import calculate_route
 from emergency_generator import generate_emergencies
  
@@ -62,6 +62,9 @@ simulate_multiple = st.sidebar.button("🔄 Simuler plusieurs urgences")
  
 # ---- LOGIQUE ALERTE SIMPLE ----
 if simulate:
+    st.session_state.route_coords = None
+    st.session_state.df = None
+    st.session_state.amb_chosen_id = None
     st.session_state.multiple_results = []
     st.session_state.multiple_routes = []
  
@@ -125,17 +128,19 @@ if simulate_multiple:
     st.session_state.multiple_results = []
     st.session_state.multiple_routes = []
  
-    for emg in emergencies:
-        triage = calculate_triage_score(emg["type"], distance_km=5)
-        score = triage["score"]
- 
-        alert = {
-            "triage_score": score,
+    alerts = [
+        {
+            "triage_score": calculate_triage_score(emg["type"], distance_km=5)["score"],
             "patient_lat": emg["lat"],
-            "patient_lon": emg["lon"]
+            "patient_lon": emg["lon"],
+            "emergency": emg
         }
+        for emg in emergencies
+    ]
  
-        decision = dispatch(G, ambulances, alert)
+    for alert, decision in dispatch_all(G, ambulances, alerts):
+        emg = alert["emergency"]
+        score = alert["triage_score"]
  
         st.session_state.multiple_results.append({
             "id": emg["id"],
@@ -267,4 +272,12 @@ for route in st.session_state.multiple_routes:
         tooltip=route["emg_id"]
     ).add_to(m)
  
-st_folium(m, width=1200, height=600)
+# Zoome sur les routes affichées
+visible_points = list(st.session_state.route_coords or [])
+for route in st.session_state.multiple_routes:
+    visible_points += route["coords"]
+visible_points += [(r["lat"], r["lon"]) for r in st.session_state.multiple_results]
+if visible_points:
+    m.fit_bounds(folium.PolyLine(visible_points).get_bounds())
+ 
+st_folium(m, use_container_width=True, height=600, returned_objects=[])

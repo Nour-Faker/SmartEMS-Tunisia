@@ -1,0 +1,10 @@
+osmnx==2.1.0
+networkx==3.6.1
+folium==0.20.0
+streamlit==1.57.0
+streamlit-folium==0.27.2
+pandas==3.0.2
+scikit-learn==1.8.0  # requis par osmnx.nearest_nodes
+
+# Tests
+pytest==9.1.1

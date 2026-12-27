@@ -1,0 +1,6 @@
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Cache HTTP OSMnx (régénérable) ; data/tunis_graph.pkl reste versionné
+/cache/

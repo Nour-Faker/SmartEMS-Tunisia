@@ -1,9 +1,8 @@
 import streamlit as st
 import folium
-import osmnx as ox
 from streamlit_folium import st_folium
 from map_loader import load_tunis_map
-from router import calculate_route, reroute
+from router import calculate_route, crossroads_near_middle, edge_ahead, reroute
 
 st.set_page_config(page_title="SmartEMS - Chauffeur", page_icon="🚑", layout="wide")
 
@@ -28,6 +27,7 @@ defaults = {
     "blocked_edges_log": [],
     "fallback_used": False,
     "fallback_amb": None,
+    "simulated_position": None,
 }
 for k, v in defaults.items():
     if k not in st.session_state:
@@ -118,8 +118,15 @@ else:
         "Route inondée"
     ])
 
-    current_lat = st.sidebar.number_input("Ma position actuelle (Lat)", value=36.8250, key="cur_lat")
-    current_lon = st.sidebar.number_input("Ma position actuelle (Lon)", value=10.1750, key="cur_lon")
+    # Pas de GPS dans la démo : après un calcul, l'ambulance est placée à un carrefour vers mi-parcours
+    if st.session_state.simulated_position:
+        st.session_state.cur_lat, st.session_state.cur_lon = st.session_state.simulated_position
+        st.session_state.simulated_position = None
+    st.session_state.setdefault("cur_lat", amb_data["lat"])
+    st.session_state.setdefault("cur_lon", amb_data["lon"])
+
+    current_lat = st.sidebar.number_input("Ma position actuelle (Lat)", key="cur_lat", format="%.5f")
+    current_lon = st.sidebar.number_input("Ma position actuelle (Lon)", key="cur_lon", format="%.5f")
 
     report_obstacle = st.sidebar.button("🚨 Signaler et Recalculer")
 
@@ -145,17 +152,27 @@ else:
             st.session_state.original_route_coords = coords
             st.session_state.pat_lat = pat_lat
             st.session_state.pat_lon = pat_lon
+            position = G.nodes[crossroads_near_middle(G, route_info["route"])]
+            st.session_state.simulated_position = (position["y"], position["x"])
+            st.rerun()
+        else:
+            st.error("❌ Aucune route trouvée vers ce patient.")
 
     # ---- REROUTAGE + FALLBACK ----
     if report_obstacle:
-        if st.session_state.driver_route:
+        if not st.session_state.driver_route:
+            st.sidebar.warning("⚠️ Calcule d'abord ta route !")
+        elif st.session_state.fallback_used:
+            st.sidebar.warning("⚠️ Mission déjà transférée à une autre ambulance.")
+        else:
             G = load_tunis_map()
 
-            blocked_node = ox.distance.nearest_nodes(G, current_lon, current_lat)
-            neighbors = list(G.neighbors(blocked_node))
-            new_blocked = [(blocked_node, n) for n in neighbors]
-            new_blocked += [(n, blocked_node) for n in neighbors]
-            st.session_state.blocked_edges_log.extend(new_blocked)
+            # Bloque le tronçon juste devant l'ambulance, pas tout le carrefour
+            blocked_edge = edge_ahead(
+                G, st.session_state.driver_route["route"], current_lat, current_lon
+            )
+            if blocked_edge:
+                st.session_state.blocked_edges_log.append(blocked_edge)
 
             # Essaie de trouver une nouvelle route pour cette ambulance
             new_route = reroute(
@@ -189,7 +206,8 @@ else:
                         G,
                         other_data["lat"], other_data["lon"],
                         st.session_state.pat_lat,
-                        st.session_state.pat_lon
+                        st.session_state.pat_lon,
+                        blocked_edges=st.session_state.blocked_edges_log
                     )
 
                     if fallback_route and fallback_route["travel_time_seconds"] < best_time:
@@ -208,8 +226,6 @@ else:
                     st.session_state.rerouted = True
                 else:
                     st.error("❌ Aucune ambulance disponible !")
-        else:
-            st.sidebar.warning("⚠️ Calcule d'abord ta route !")
 
     # ---- AFFICHAGE STATUT ----
     if st.session_state.driver_route:
@@ -271,9 +287,9 @@ else:
     if st.session_state.rerouted and st.session_state.original_route_coords:
         folium.PolyLine(
             st.session_state.original_route_coords,
-            color="gray",
+            color="black",
             weight=4,
-            opacity=0.4,
+            opacity=0.8,
             tooltip="❌ Route originale bloquée",
             dash_array="10"
         ).add_to(m)
@@ -296,4 +312,9 @@ else:
             tooltip=label
         ).add_to(m)
 
-    st_folium(m, width=1200, height=600)
+    # Zoome sur la route affichée
+    if st.session_state.driver_route_coords:
+        points = st.session_state.driver_route_coords + st.session_state.original_route_coords
+        m.fit_bounds(folium.PolyLine(points).get_bounds())
+
+    st_folium(m, use_container_width=True, height=600, returned_objects=[])

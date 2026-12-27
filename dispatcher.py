@@ -63,3 +63,11 @@ def dispatch(G, ambulances, alert):
         }
     
     return {"action": "no_ambulance_available", "ambulance": None}
+
+def dispatch_all(G, ambulances, alerts):
+    """
+    Traite plusieurs alertes, la plus urgente d'abord.
+    Retourne une liste de (alerte, décision) dans l'ordre de traitement.
+    """
+    ordered = sorted(alerts, key=lambda a: a["triage_score"], reverse=True)
+    return [(alert, dispatch(G, ambulances, alert)) for alert in ordered]
