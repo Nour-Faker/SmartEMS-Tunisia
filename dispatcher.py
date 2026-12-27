@@ -67,20 +67,50 @@ def dispatch(G, ambulances, alert):
     
     return {"action": "no_ambulance_available", "ambulance": None}
 
+def assign_waiting(G):
+    """Envoie les ambulances libres aux patients en attente, le plus urgent d'abord"""
+    while True:
+        free = [a for a in store.list_ambulances() if a["status"] == "available"]
+        for mission in store.waiting_missions():
+            if not free:
+                return
+            best = find_best_ambulance(
+                G, free, mission["patient_lat"], mission["patient_lon"], mission["hour"]
+            )
+            if best is None:
+                continue
+            if not store.assign_mission(mission["id"], best["ambulance"]["id"], best["eta_minutes"]):
+                break  # une autre page vient d'agir : on relit l'état
+            free.remove(best["ambulance"])
+        else:
+            return
+
+def current_decision(mission_id):
+    """État actuel d'une alerte grave : ambulance envoyée, ou patient en attente"""
+    mission = store.get_mission(mission_id)
+    if mission is None or mission["status"] == "waiting":
+        return {"action": "waiting", "mission_id": mission_id}
+    return {
+        "action": "dispatch",
+        "mission_id": mission_id,
+        "ambulance_id": mission["ambulance_id"],
+        "eta_minutes": mission["eta_minutes"]
+    }
+
 def dispatch_missions(G, alerts):
     """
-    Traite les alertes, la plus urgente d'abord, et enregistre les missions
-    pour que les chauffeurs les reçoivent.
+    Traite les alertes, la plus urgente d'abord. Les alertes graves passent toutes
+    par la liste d'attente : un patient qui attend déjà n'est jamais doublé par un
+    patient moins urgent.
     Retourne une liste de (alerte, décision) dans l'ordre de traitement.
     """
-    results = []
-    for alert in sorted(alerts, key=lambda a: a["triage_score"], reverse=True):
-        while True:
-            decision = dispatch(G, store.list_ambulances(), alert)
-            if decision["action"] != "dispatch":
-                break
-            # None = ambulance prise par un autre dispatcher : on recommence
-            if store.create_mission(decision["ambulance_id"], alert, decision["eta_minutes"]):
-                break
-        results.append((alert, decision))
-    return results
+    ordered = sorted(alerts, key=lambda a: a["triage_score"], reverse=True)
+    queued = [
+        store.create_mission(None, alert, None) if alert["triage_score"] >= 4 else None
+        for alert in ordered
+    ]
+    assign_waiting(G)
+    return [
+        (alert, current_decision(mission_id) if mission_id else dispatch(G, [], alert))
+        for alert, mission_id in zip(ordered, queued)
+    ]

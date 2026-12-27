@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import datetime, timezone
 import streamlit as st
 import store
 import folium
@@ -6,7 +6,7 @@ import pandas as pd
 from streamlit_folium import st_folium
 from map_loader import load_tunis_map
 from triage_scorer import calculate_triage_score
-from dispatcher import dispatch_missions
+from dispatcher import assign_waiting, current_decision, dispatch_missions
 from router import calculate_route, distance_km, is_covered
 from hospitals import HOSPITALS
 from traffic import traffic_level
@@ -15,6 +15,13 @@ from emergency_generator import generate_emergencies
 st.set_page_config(page_title="SmartEMS Tunisia", page_icon="🚑", layout="wide")
 st.title("🚑 SmartEMS Tunisia")
 st.subheader("Système de Dispatch Intelligent pour Urgences Médicales")
+ 
+ACTION_LABELS = {
+    "dispatch": "Ambulance envoyée",
+    "waiting": "En attente",
+    "notify_clinic": "Clinique alertée",
+    "notify_family": "Famille notifiée",
+}
  
 # ---- SESSION STATE ----
 if "decision" not in st.session_state:
@@ -155,6 +162,7 @@ if simulate_multiple:
             "type": emg["type"],
             "score": score,
             "action": decision["action"],
+            "mission_id": decision.get("mission_id"),
             "ambulance": decision.get("ambulance_id", "N/A"),
             "eta": decision.get("eta_minutes", "N/A"),
             "lat": emg["lat"],
@@ -184,15 +192,34 @@ if simulate_multiple:
 # ---- SUIVI EN DIRECT ----
 ambulances = store.list_ambulances()
 missions = store.active_missions()
+waiting = store.waiting_missions()
  
-# N'affiche rien : surveille seulement, puis redessine la page si un chauffeur
-# a changé quelque chose
+# N'affiche rien : surveille seulement, puis redessine la page si quelque chose
+# a changé
 @st.fragment(run_every=3)
 def watch_missions(displayed):
-    if store.active_missions() != displayed:
+    # Filet de sécurité : normalement le chauffeur qui se libère sert déjà la liste
+    if store.waiting_missions() and len(store.active_missions()) < len(store.STATIONS):
+        assign_waiting(load_tunis_map())
+    if (store.active_missions(), store.waiting_missions()) != displayed:
         st.rerun()
  
-watch_missions(missions)
+watch_missions((missions, waiting))
+ 
+if waiting:
+    st.subheader(f"⏳ Liste d'attente ({len(waiting)})")
+    st.caption("La prochaine ambulance libre part automatiquement vers le premier de la liste.")
+    st.dataframe(pd.DataFrame([
+        {
+            "Ordre": i,
+            "Mission": m["id"],
+            "Type": m["emergency_type"],
+            "Score": f"{m['triage_score']}/5",
+            "Depuis": datetime.fromisoformat(m["created_at"]).replace(tzinfo=timezone.utc)
+                      .astimezone().strftime("%H:%M")
+        }
+        for i, m in enumerate(waiting, start=1)
+    ]), use_container_width=True, hide_index=True)
  
 st.subheader("📡 Missions en cours")
 if missions:
@@ -219,6 +246,8 @@ multiple_routes = [r for r in st.session_state.multiple_routes if r["ambulance_i
 # ---- AFFICHAGE MÉTRIQUES ALERTE SIMPLE ----
 if st.session_state.decision:
     decision = st.session_state.decision
+    if decision["action"] == "waiting":  # une ambulance a pu être envoyée depuis
+        decision = current_decision(decision["mission_id"])
     score = st.session_state.score
  
     col1, col2, col3, col4 = st.columns(4)
@@ -229,7 +258,7 @@ if st.session_state.decision:
         if decision["action"] == "dispatch":
             st.metric("🚑 Ambulance", decision["ambulance_id"])
         else:
-            st.metric("ℹ️ Action", decision["action"])
+            st.metric("ℹ️ Action", ACTION_LABELS[decision["action"]])
     with col3:
         if decision["action"] == "dispatch":
             st.metric("⏱️ Temps d'arrivée", f"{decision['eta_minutes']} min")
@@ -250,14 +279,20 @@ if st.session_state.decision:
         st.info("ℹ️ Niveau faible → Famille notifiée uniquement")
     elif decision["action"] == "notify_clinic":
         st.warning("⚠️ Niveau 3 → Clinique proche alertée")
-    elif decision["action"] == "no_ambulance_available":
-        st.error("🚨 Aucune ambulance disponible pour ce patient !")
+    elif decision["action"] == "waiting":
+        st.warning("⏳ Toutes les ambulances sont occupées : patient ajouté à la liste d'attente.")
+    elif decision["action"] == "dispatch":
+        st.success(f"✅ {decision['ambulance_id']} envoyée au patient qui attendait → ETA : {decision['eta_minutes']} minutes")
  
 # ---- AFFICHAGE SIMULATION MULTIPLE ----
 if st.session_state.multiple_results:
     st.subheader("🔄 Résultats Simulation Multiple")
     data = []
     for r in st.session_state.multiple_results:
+        if r["action"] == "waiting":
+            now = current_decision(r["mission_id"])
+            r = {**r, "action": now["action"], "ambulance": now.get("ambulance_id", "N/A"),
+                 "eta": now.get("eta_minutes", "N/A")}
         data.append({
             "ID": r["id"],
             "Zone": r["zone"],
@@ -265,7 +300,7 @@ if st.session_state.multiple_results:
             "Score": f"{r['score']}/5",
             "Ambulance": r["ambulance"],
             "ETA (min)": r["eta"],
-            "Action": r["action"]
+            "Action": ACTION_LABELS[r["action"]]
         })
     df_multi = pd.DataFrame(data)
     st.dataframe(df_multi, use_container_width=True)

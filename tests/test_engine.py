@@ -5,7 +5,7 @@ import pytest
 
 import hospitals
 import store
-from dispatcher import dispatch_missions
+from dispatcher import assign_waiting, dispatch_missions
 from router import calculate_route, crossroads_near_middle, distance_km, edge_ahead, reroute
 
 
@@ -73,7 +73,7 @@ def test_most_urgent_patient_gets_the_last_ambulance(G):
     store.create_mission("AMB-03", alert(), 1)
     results = dispatch_missions(G, [alert("respiratory", 4), alert("cardiac_arrest", 5)])
     assert [(a["emergency_type"], d["action"]) for a, d in results] == [
-        ("cardiac_arrest", "dispatch"), ("respiratory", "no_ambulance_available")]
+        ("cardiac_arrest", "dispatch"), ("respiratory", "waiting")]
     assert store.active_mission("AMB-01")["emergency_type"] == "cardiac_arrest"
 
 
@@ -88,18 +88,57 @@ def test_ambulance_cannot_have_two_active_missions():
 
 
 def test_dispatch_retries_when_ambulance_is_taken_meanwhile(G, monkeypatch):
-    real_create, calls = store.create_mission, []
+    real_assign, calls = store.assign_mission, []
 
-    def raced(ambulance_id, a, eta):
+    def raced(mission_id, ambulance_id, eta):
         if not calls:
-            real_create(ambulance_id, a, eta)  # un autre dispatcher passe avant
+            store.create_mission(ambulance_id, alert(), eta)  # un autre dispatcher passe avant
         calls.append(ambulance_id)
-        return real_create(ambulance_id, a, eta)
+        return real_assign(mission_id, ambulance_id, eta)
 
-    monkeypatch.setattr(store, "create_mission", raced)
+    monkeypatch.setattr(store, "assign_mission", raced)
     [(_, decision)] = dispatch_missions(G, [alert()])
     assert decision["action"] == "dispatch"
     assert len(set(calls)) == 2
+
+
+def finish(ambulance_id):
+    mission = store.active_mission(ambulance_id)["id"]
+    store.advance_mission(mission, "en_route")
+    store.start_transport(mission, "La Rabta", 1)
+    store.advance_mission(mission, "to_hospital")
+    assert store.advance_mission(mission, "at_hospital")
+
+
+def test_free_ambulance_goes_to_the_most_urgent_then_oldest_waiting_patient(G):
+    for station in store.STATIONS:
+        store.create_mission(station["id"], alert(), 1)
+    for name, score in [("respiratory", 4), ("stroke", 5), ("cardiac_arrest", 5)]:
+        [(_, decision)] = dispatch_missions(G, [alert(name, score)])
+        assert decision["action"] == "waiting"
+    served = []
+    for _ in range(3):
+        finish("AMB-01")
+        assign_waiting(G)
+        served.append(store.active_mission("AMB-01")["emergency_type"])
+    assert served == ["stroke", "cardiac_arrest", "respiratory"]
+    assert store.waiting_missions() == []
+
+
+def test_new_alert_does_not_overtake_a_more_urgent_waiting_patient(G):
+    for station in store.STATIONS:
+        store.create_mission(station["id"], alert(), 1)
+    dispatch_missions(G, [alert("stroke", 5)])
+    finish("AMB-02")  # libre, mais la liste n'a pas encore été relue
+    [(_, decision)] = dispatch_missions(G, [alert("respiratory", 4)])
+    assert decision["action"] == "waiting"
+    assert store.active_mission("AMB-02")["emergency_type"] == "stroke"
+
+
+def test_waiting_patient_is_assigned_only_once():
+    mission = store.create_mission(None, alert(), None)
+    assert store.assign_mission(mission, "AMB-01", 3)
+    assert not store.assign_mission(mission, "AMB-02", 3)
 
 
 def test_mission_lifecycle_frees_the_ambulance():

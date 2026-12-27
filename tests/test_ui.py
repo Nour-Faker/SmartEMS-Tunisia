@@ -90,13 +90,26 @@ def test_driver_receives_and_completes_dispatched_mission():
     assert any("Aucune mission" in i.value for i in dashboard.info)
 
 
-def test_dashboard_reports_when_every_ambulance_is_busy():
+def test_waiting_patient_gets_the_ambulance_that_finishes_first():
     for amb in CODES:
-        store.create_mission(amb, ALERT, 1)
-    at = open_page("dashboard.py")
-    click(at, "Lancer")
-    assert any("Aucune ambulance" in e.value for e in at.error)
-    click(at, "Réinitialiser")
+        mission = store.create_mission(amb, ALERT, 1)
+        if amb == "AMB-03":
+            store.advance_mission(mission, "en_route")
+            store.start_transport(mission, "La Rabta", 1)
+            store.advance_mission(mission, "to_hospital")
+    dashboard = open_page("dashboard.py")
+    click(dashboard, "Lancer")
+    assert any("liste d'attente" in w.value for w in dashboard.warning)
+    assert any("Liste d'attente (1)" in s.value for s in dashboard.subheader)
+
+    click(login("AMB-03"), "terminée")
+    assert store.active_mission("AMB-03")["emergency_type"] == "cardiac_arrest"
+    dashboard.run()
+    assert not dashboard.exception
+    assert any("AMB-03 envoyée" in s.value for s in dashboard.success)
+    assert not any("Liste d'attente" in s.value for s in dashboard.subheader)
+
+    click(dashboard, "Réinitialiser")
     assert store.active_missions() == []
 
 

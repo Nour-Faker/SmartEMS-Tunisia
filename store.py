@@ -25,25 +25,27 @@ NEXT_STATUS = {
 
 STATUS_LABELS = {
     "available": "🟢 Disponible",
+    "waiting": "⏳ En attente",
     "en_route": "🚑 En route",
     "on_scene": "🩺 Sur place",
     "to_hospital": "🚨 Vers l'hôpital",
     "at_hospital": "🏥 À l'hôpital",
 }
 
+# Patient en attente : status = waiting, sans ambulance ni ETA
 # eta_minutes : temps de trajet de l'étape en cours (patient, puis hôpital)
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 CREATE_MISSIONS = """
 CREATE TABLE missions (
     id             INTEGER PRIMARY KEY AUTOINCREMENT,
-    ambulance_id   TEXT NOT NULL,
+    ambulance_id   TEXT,
     emergency_type TEXT NOT NULL,
     triage_score   INTEGER NOT NULL,
     patient_lat    REAL NOT NULL,
     patient_lon    REAL NOT NULL,
-    eta_minutes    REAL NOT NULL,
+    eta_minutes    REAL,
     status         TEXT NOT NULL DEFAULT 'en_route'
-                   CHECK (status IN ('en_route', 'on_scene', 'to_hospital',
+                   CHECK (status IN ('waiting', 'en_route', 'on_scene', 'to_hospital',
                                      'at_hospital', 'completed')),
     created_at     TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
     hospital       TEXT,
@@ -97,13 +99,27 @@ def _connect():
         conn.close()
 
 
-def active_missions():
-    """Missions en cours, la plus urgente d'abord"""
+def _missions(condition, *values):
+    """Missions, la plus urgente d'abord puis la plus ancienne"""
     with _connect() as conn:
         rows = conn.execute(
-            "SELECT * FROM missions WHERE status != 'completed' ORDER BY triage_score DESC, id"
+            f"SELECT * FROM missions WHERE {condition} ORDER BY triage_score DESC, id", values
         )
         return [dict(r) for r in rows]
+
+
+def active_missions():
+    """Missions confiées à une ambulance et non terminées"""
+    return _missions("status NOT IN ('waiting', 'completed')")
+
+
+def waiting_missions():
+    """Patients qui attendent une ambulance, dans l'ordre où ils seront servis"""
+    return _missions("status = 'waiting'")
+
+
+def get_mission(mission_id):
+    return next(iter(_missions("id = ?", mission_id)), None)
 
 
 def active_mission(ambulance_id):
@@ -117,18 +133,38 @@ def list_ambulances():
 
 
 def create_mission(ambulance_id, alert, eta_minutes):
-    """Retourne l'id de la mission, ou None si l'ambulance vient d'être prise"""
+    """
+    Retourne l'id de la mission, ou None si l'ambulance vient d'être prise.
+    ambulance_id = None : le patient rejoint la liste d'attente.
+    """
+    status = "en_route" if ambulance_id else "waiting"
     try:
         with _connect() as conn:
             return conn.execute(
                 "INSERT INTO missions (ambulance_id, emergency_type, triage_score,"
-                " patient_lat, patient_lon, eta_minutes, hour) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                " patient_lat, patient_lon, eta_minutes, hour, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
                 (ambulance_id, alert["emergency_type"], alert["triage_score"],
                  alert["patient_lat"], alert["patient_lon"], eta_minutes,
-                 alert.get("hour")),
+                 alert.get("hour"), status),
             ).lastrowid
     except sqlite3.IntegrityError:
         return None
+
+
+def assign_mission(mission_id, ambulance_id, eta_minutes):
+    """
+    Confie un patient en attente à une ambulance. Retourne False si le patient
+    ou l'ambulance vient d'être pris par une autre page.
+    """
+    try:
+        with _connect() as conn:
+            return conn.execute(
+                "UPDATE missions SET ambulance_id = ?, eta_minutes = ?, status = 'en_route'"
+                " WHERE id = ? AND status = 'waiting'",
+                (ambulance_id, eta_minutes, mission_id),
+            ).rowcount == 1
+    except sqlite3.IntegrityError:
+        return False
 
 
 def advance_mission(mission_id, current_status):
