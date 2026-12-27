@@ -1,7 +1,7 @@
 import store
 from router import calculate_route
 
-def find_best_ambulance(G, ambulances, patient_lat, patient_lon):
+def find_best_ambulance(G, ambulances, patient_lat, patient_lon, hour=None):
     """
     Choisit la meilleure ambulance disponible
     Critère : temps de trajet réel (pas distance à vol d'oiseau)
@@ -18,7 +18,8 @@ def find_best_ambulance(G, ambulances, patient_lat, patient_lon):
         route_info = calculate_route(
             G,
             amb["lat"], amb["lon"],
-            patient_lat, patient_lon
+            patient_lat, patient_lon,
+            hour=hour
         )
         
         if route_info and route_info["travel_time_seconds"] < best_time:
@@ -51,7 +52,8 @@ def dispatch(G, ambulances, alert):
         G,
         ambulances,
         alert["patient_lat"],
-        alert["patient_lon"]
+        alert["patient_lon"],
+        alert.get("hour")
     )
     
     if result:

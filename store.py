@@ -32,7 +32,7 @@ STATUS_LABELS = {
 }
 
 # eta_minutes : temps de trajet de l'étape en cours (patient, puis hôpital)
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 CREATE_MISSIONS = """
 CREATE TABLE missions (
     id             INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -46,7 +46,8 @@ CREATE TABLE missions (
                    CHECK (status IN ('en_route', 'on_scene', 'to_hospital',
                                      'at_hospital', 'completed')),
     created_at     TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    hospital       TEXT
+    hospital       TEXT,
+    hour           INTEGER
 )
 """
 # Interdit deux missions actives pour la même ambulance
@@ -61,24 +62,23 @@ def _version(conn):
 
 
 def _prepare(conn):
-    """Crée la base, ou met à jour celle de la première version sans perdre ses missions"""
+    """Crée la base, ou met à jour une ancienne version sans perdre ses missions"""
     if _version(conn) == SCHEMA_VERSION:
         return
     with conn:
         conn.execute("BEGIN IMMEDIATE")
         if _version(conn) == SCHEMA_VERSION:  # une autre page vient de le faire
             return
-        old = conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'missions'").fetchone()
+        old = [row["name"] for row in conn.execute("PRAGMA table_info(missions)")]
         if old:
             conn.execute("DROP INDEX IF EXISTS one_active_mission")
-            conn.execute("ALTER TABLE missions RENAME TO missions_v1")
+            conn.execute("ALTER TABLE missions RENAME TO missions_old")
         conn.execute(CREATE_MISSIONS)
         conn.execute(CREATE_INDEX)
         if old:
-            columns = ("id, ambulance_id, emergency_type, triage_score, patient_lat,"
-                       " patient_lon, eta_minutes, status, created_at")
-            conn.execute(f"INSERT INTO missions ({columns}) SELECT {columns} FROM missions_v1")
-            conn.execute("DROP TABLE missions_v1")
+            columns = ", ".join(old)
+            conn.execute(f"INSERT INTO missions ({columns}) SELECT {columns} FROM missions_old")
+            conn.execute("DROP TABLE missions_old")
         conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
 
 
@@ -122,9 +122,10 @@ def create_mission(ambulance_id, alert, eta_minutes):
         with _connect() as conn:
             return conn.execute(
                 "INSERT INTO missions (ambulance_id, emergency_type, triage_score,"
-                " patient_lat, patient_lon, eta_minutes) VALUES (?, ?, ?, ?, ?, ?)",
+                " patient_lat, patient_lon, eta_minutes, hour) VALUES (?, ?, ?, ?, ?, ?, ?)",
                 (ambulance_id, alert["emergency_type"], alert["triage_score"],
-                 alert["patient_lat"], alert["patient_lon"], eta_minutes),
+                 alert["patient_lat"], alert["patient_lon"], eta_minutes,
+                 alert.get("hour")),
             ).lastrowid
     except sqlite3.IntegrityError:
         return None

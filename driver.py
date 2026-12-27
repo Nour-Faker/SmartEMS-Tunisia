@@ -1,6 +1,7 @@
 import streamlit as st
 import folium
 import store
+from traffic import traffic_level
 from streamlit_folium import st_folium
 from map_loader import load_tunis_map
 from hospitals import HOSPITALS, choose_hospital, get_hospital
@@ -110,6 +111,7 @@ else:
     # ---- NOUVELLE ÉTAPE : CALCUL DE LA ROUTE ----
     # Deux trajets par mission : base -> patient, puis patient -> hôpital
     moving = bool(mission) and mission["status"] in ("en_route", "to_hospital")
+    hour = mission["hour"] if mission else None
     patient = (mission["patient_lat"], mission["patient_lon"]) if mission else None
     origin, destination = (amb_data["lat"], amb_data["lon"]), patient
     if mission and mission["status"] == "to_hospital":
@@ -132,7 +134,7 @@ else:
 
         if moving:
             G = load_tunis_map()
-            route_info = calculate_route(G, *origin, *destination, blocked)
+            route_info = calculate_route(G, *origin, *destination, blocked, hour)
             if route_info:
                 coords = [(G.nodes[n]["y"], G.nodes[n]["x"]) for n in route_info["route"]]
                 st.session_state.driver_route = route_info
@@ -185,7 +187,8 @@ else:
             G,
             current_lat, current_lon,
             *destination,
-            blocked_edges=st.session_state.blocked_edges_log
+            blocked_edges=st.session_state.blocked_edges_log,
+            hour=hour
         )
 
         if new_route:
@@ -203,7 +206,7 @@ else:
         if mission["status"] == "to_hospital":
             choice = choose_hospital(
                 G, current_lat, current_lon, mission["emergency_type"],
-                st.session_state.blocked_edges_log
+                st.session_state.blocked_edges_log, hour
             )
             if choice:
                 other_hospital, route = choice
@@ -227,7 +230,8 @@ else:
                 G,
                 other["lat"], other["lon"],
                 mission["patient_lat"], mission["patient_lon"],
-                blocked_edges=st.session_state.blocked_edges_log
+                blocked_edges=st.session_state.blocked_edges_log,
+                hour=hour
             )
             if route:
                 candidates.append((route["travel_time_minutes"], other["id"]))
@@ -257,6 +261,9 @@ else:
             else:
                 st.metric("📍 Statut", store.STATUS_LABELS[mission["status"]])
 
+        if moving and hour is not None:
+            st.caption(f"{traffic_level(hour)['label']} ({hour}h)")
+
         if mission["hospital"]:
             st.markdown(f"### 🏥 Destination : {mission['hospital']}")
 
@@ -285,7 +292,7 @@ else:
                 st.rerun()
             choice = choose_hospital(
                 load_tunis_map(), *patient, mission["emergency_type"],
-                st.session_state.blocked_edges_log
+                st.session_state.blocked_edges_log, hour
             )
             if choice:
                 chosen, route = choice

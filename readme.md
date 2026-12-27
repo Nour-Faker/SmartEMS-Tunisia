@@ -25,6 +25,7 @@ SmartEMS-Tunisia/
 ├── triage_scorer.py       # Score de priorité 1 à 5
 ├── dispatcher.py          # Sélection meilleure ambulance
 ├── store.py               # État partagé dispatcher/chauffeurs (SQLite)
+├── traffic.py             # Trafic selon l'heure
 ├── hospitals.py           # Hôpitaux et choix de la destination
 ├── emergency_generator.py # Simulation multiple urgences
 ├── main.py                # Chef d'orchestre

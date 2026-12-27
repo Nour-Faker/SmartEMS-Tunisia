@@ -161,6 +161,45 @@ def test_unsuitable_hospital_is_better_than_none(G, two_hospitals):
     assert hospitals.choose_hospital(G, *START, "stroke", blocked)[0]["name"] == "proche"
 
 
+def test_rush_hour_lengthens_trip_and_avoids_main_roads(G):
+    # Route rapide par un grand axe : 120 s fluide, 216 s en pointe.
+    # Détour par de petites rues : 160 s fluide, 208 s en pointe.
+    for u, v in [(1, 2), (2, 4)]:
+        G[u][v][0]["major"] = True
+    for u, v in [(1, 3), (3, 4)]:
+        G[u][v][0]["travel_time"] = 80
+    night = calculate_route(G, *START, *PATIENT, hour=2)
+    rush = calculate_route(G, *START, *PATIENT, hour=8)
+    assert (night["route"], night["travel_time_seconds"]) == ([1, 2, 4], 120)
+    assert rush["route"] == [1, 3, 4]
+    assert rush["travel_time_seconds"] == pytest.approx(208)
+
+
+def test_dispatch_eta_and_mission_use_the_alert_hour(G):
+    # Patient loin des bases, qui sont toutes proches du noeud 4
+    far = {**alert(), "patient_lat": START[0], "patient_lon": START[1]}
+    [(_, night)] = dispatch_missions(G, [{**far, "hour": 2}])
+    assert store.active_missions()[0]["hour"] == 2
+    store.reset()
+    [(_, rush)] = dispatch_missions(G, [{**far, "hour": 8}])
+    assert rush["eta_minutes"] > night["eta_minutes"]
+
+
+def test_second_version_database_keeps_hospital(tmp_path, monkeypatch):
+    path = tmp_path / "v2.db"
+    conn = sqlite3.connect(path)
+    conn.executescript(store.CREATE_MISSIONS.replace("hospital       TEXT,", "hospital TEXT")
+                       .replace("hour           INTEGER", "") + ";" + store.CREATE_INDEX + ";"
+                       + """INSERT INTO missions (ambulance_id, emergency_type, triage_score,
+        patient_lat, patient_lon, eta_minutes, status, hospital)
+        VALUES ('AMB-01', 'stroke', 5, 36.8, 10.1, 3, 'to_hospital', 'La Rabta');
+        PRAGMA user_version = 2;""")
+    conn.close()
+    monkeypatch.setenv("SMARTEMS_DB", str(path))
+    mission = store.active_mission("AMB-01")
+    assert (mission["hospital"], mission["hour"]) == ("La Rabta", None)
+
+
 def test_every_emergency_type_has_a_suitable_hospital():
     from triage_scorer import URGENCY_LEVELS
     for emergency in URGENCY_LEVELS:

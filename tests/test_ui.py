@@ -140,6 +140,20 @@ def test_blocked_ambulance_with_patient_changes_hospital_not_ambulance(monkeypat
     assert current["hospital"] == "Institut de Neurologie"
 
 
+def test_rush_hour_changes_eta_but_not_medical_score():
+    results = {}
+    for hour in (2, 8):
+        at = open_page("dashboard.py")
+        at.sidebar.selectbox[0].set_value("respiratory")
+        at.sidebar.slider(key="hour").set_value(hour)
+        click(at, "Lancer")
+        results[hour] = (at.session_state.score, at.session_state.decision["eta_minutes"])
+        assert store.active_missions()[0]["hour"] == hour
+        store.reset()
+    assert results[2][0] == results[8][0] == 4
+    assert results[8][1] > results[2][1]
+
+
 def test_alert_outside_the_map_is_refused():
     at = open_page("dashboard.py")
     at.sidebar.number_input[0].set_value(35.82)  # Sousse

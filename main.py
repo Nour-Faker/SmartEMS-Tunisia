@@ -2,7 +2,7 @@ from map_loader import load_tunis_map
 from triage_scorer import calculate_triage_score
 from dispatcher import dispatch
 from store import STATIONS
-import json
+from datetime import datetime
 
 # Ambulances de Tunis (positions réelles des stations SAMU)
 ambulances = [{**station, "status": "available"} for station in STATIONS]
@@ -24,7 +24,8 @@ def handle_alert(emergency_type, patient_lat, patient_lon):
     alert = {
         "triage_score": triage["score"],
         "patient_lat": patient_lat,
-        "patient_lon": patient_lon
+        "patient_lon": patient_lon,
+        "hour": datetime.now().hour
     }
     
     decision = dispatch(G, ambulances, alert)

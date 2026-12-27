@@ -11,6 +11,9 @@ MAP_FILE = Path(__file__).resolve().parent / "data" / "tunis_graph.pkl"
 # Grand Tunis : ouest, sud, est, nord
 GRAND_TUNIS = (10.05, 36.70, 10.36, 36.93)
 
+# Grands axes, plus touchés par les embouteillages
+MAJOR_ROADS = {"motorway", "trunk", "primary", "secondary"}
+
 @lru_cache(maxsize=1)
 def load_tunis_map():
     """Carte partagée par toutes les pages : ne jamais la modifier"""
@@ -40,12 +43,15 @@ def save_map(G, path=MAP_FILE):
     G = ox.truncate.largest_component(G, strongly=True)
     G = ox.add_edge_travel_times(ox.add_edge_speeds(G))
 
-    # Allège le fichier : positions et temps de trajet suffisent
+    # Allège le fichier : positions, temps de trajet et grands axes suffisent
     for _, data in G.nodes(data=True):
         for key in data.keys() - {"x", "y"}:
             data.pop(key)
     for *_, data in G.edges(data=True):
-        for key in data.keys() - {"travel_time"}:
+        kinds = data.get("highway")
+        kinds = kinds if isinstance(kinds, list) else [kinds]
+        data["major"] = any(str(k).removesuffix("_link") in MAJOR_ROADS for k in kinds)
+        for key in data.keys() - {"travel_time", "major"}:
             data.pop(key)
 
     os.makedirs(os.path.dirname(path), exist_ok=True)
