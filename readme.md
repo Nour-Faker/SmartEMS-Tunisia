@@ -14,6 +14,7 @@ Les services d'urgence en Tunisie souffrent de :
 SmartEMS Tunisia est un système intelligent qui :
 - Reçoit les alertes d'un patch médical (niveaux 1 à 5)
 - Dispatche automatiquement la meilleure ambulance
+- Met les patients en liste d'attente si tout est occupé : le plus urgent reçoit la prochaine ambulance libre
 - Calcule la route optimale avec l'algorithme A*
 - Rereoute dynamiquement en cas d'obstacle
 - Change d'ambulance si aucune route n'est disponible
@@ -31,6 +32,7 @@ SmartEMS-Tunisia/
 ├── main.py                # Chef d'orchestre
 ├── dashboard.py           # Interface dispatcher
 ├── driver.py              # Interface chauffeur
+├── benchmark.py           # Comparaison avec la méthode simple
 └── home.py                # Page d'accueil
 
 ## ⚙️ Installation
@@ -45,6 +47,10 @@ py -m streamlit run dashboard.py --server.port 8501
 
 # Interface chauffeur
 py -m streamlit run driver.py --server.port 8502
+
+## 📈 Résultats
+Avec 3 ambulances, les patients critiques attendent 6,7 minutes de moins en moyenne (simulation).
+Méthode, contreparties et limites : [results/README.md](results/README.md)
 
 ## ✅ Tests
 py -m pytest

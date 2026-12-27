@@ -1,4 +1,5 @@
 import streamlit as st
+from dispatcher import assign_waiting
 import folium
 import store
 from traffic import traffic_level
@@ -289,6 +290,9 @@ else:
         if st.button(next_step, type="primary", use_container_width=True):
             if mission["status"] != "on_scene":
                 store.advance_mission(mission["id"], mission["status"])
+                if mission["status"] == "at_hospital":
+                    # Ambulance libre : elle part vers le patient en attente le plus urgent
+                    assign_waiting(load_tunis_map())
                 st.rerun()
             choice = choose_hospital(
                 load_tunis_map(), *patient, mission["emergency_type"],
