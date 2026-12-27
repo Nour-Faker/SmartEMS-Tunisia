@@ -1,11 +1,12 @@
 import streamlit as st
+import store
 import folium
 import math
 import pandas as pd
 from streamlit_folium import st_folium
 from map_loader import load_tunis_map
 from triage_scorer import calculate_triage_score
-from dispatcher import dispatch
+from dispatcher import dispatch_missions
 from router import calculate_route
 from emergency_generator import generate_emergencies
  
@@ -33,11 +34,7 @@ if "multiple_results" not in st.session_state:
 if "multiple_routes" not in st.session_state:
     st.session_state.multiple_routes = []
  
-ambulances = [
-    {"id": "AMB-01", "lat": 36.8190, "lon": 10.1658, "status": "available"},
-    {"id": "AMB-02", "lat": 36.8500, "lon": 10.1900, "status": "available"},
-    {"id": "AMB-03", "lat": 36.8000, "lon": 10.1800, "status": "available"},
-]
+ambulances = store.list_ambulances()
  
 hopitaux = [
     {"name": "Charles Nicolle", "lat": 36.8342, "lon": 10.1730},
@@ -60,25 +57,35 @@ st.sidebar.subheader("🔄 Simulation Multiple")
 n_emergencies = st.sidebar.slider("Nombre d'urgences", 2, 5, 3)
 simulate_multiple = st.sidebar.button("🔄 Simuler plusieurs urgences")
  
-# ---- LOGIQUE ALERTE SIMPLE ----
-if simulate:
+st.sidebar.markdown("---")
+if st.sidebar.button("♻️ Réinitialiser la démo", help="Termine toutes les missions en cours"):
+    store.reset()
+    ambulances = store.list_ambulances()
+    st.session_state.decision = None
+    st.session_state.route_coords = None
     st.session_state.multiple_results = []
     st.session_state.multiple_routes = []
  
-    for amb in ambulances:
-        amb["status"] = "available"
+# ---- LOGIQUE ALERTE SIMPLE ----
+if simulate:
+    st.session_state.route_coords = None
+    st.session_state.df = None
+    st.session_state.amb_chosen_id = None
+    st.session_state.multiple_results = []
+    st.session_state.multiple_routes = []
  
     G = load_tunis_map()
     triage = calculate_triage_score(emergency_type, distance_km=5)
     score = triage["score"]
  
     alert = {
+        "emergency_type": emergency_type,
         "triage_score": score,
         "patient_lat": patient_lat,
         "patient_lon": patient_lon
     }
  
-    decision = dispatch(G, ambulances, alert)
+    [(_, decision)] = dispatch_missions(G, [alert])
  
     st.session_state.score = score
     st.session_state.decision = decision
@@ -96,7 +103,7 @@ if simulate:
             dlon = patient_lon - amb["lon"]
             dist = round(math.sqrt(dlat**2 + dlon**2) * 111, 2)
             eta = route_info["travel_time_minutes"] if route_info else "N/A"
-            is_best = "✅ Choisie" if amb["id"] == decision["ambulance_id"] else ""
+            is_best = "✅ Choisie" if amb["id"] == decision["ambulance_id"] else store.STATUS_LABELS[amb["status"]]
             data.append({
                 "Ambulance": amb["id"],
                 "Distance (km)": dist,
@@ -116,26 +123,26 @@ if simulate_multiple:
     st.session_state.decision = None
     st.session_state.route_coords = None
  
-    for amb in ambulances:
-        amb["status"] = "available"
- 
     G = load_tunis_map()
     emergencies = generate_emergencies(n_emergencies)
  
     st.session_state.multiple_results = []
     st.session_state.multiple_routes = []
  
-    for emg in emergencies:
-        triage = calculate_triage_score(emg["type"], distance_km=5)
-        score = triage["score"]
- 
-        alert = {
-            "triage_score": score,
+    alerts = [
+        {
+            "emergency_type": emg["type"],
+            "triage_score": calculate_triage_score(emg["type"], distance_km=5)["score"],
             "patient_lat": emg["lat"],
-            "patient_lon": emg["lon"]
+            "patient_lon": emg["lon"],
+            "emergency": emg
         }
+        for emg in emergencies
+    ]
  
-        decision = dispatch(G, ambulances, alert)
+    for alert, decision in dispatch_missions(G, alerts):
+        emg = alert["emergency"]
+        score = alert["triage_score"]
  
         st.session_state.multiple_results.append({
             "id": emg["id"],
@@ -164,8 +171,43 @@ if simulate_multiple:
                 st.session_state.multiple_routes.append({
                     "coords": coords,
                     "emg_id": emg["id"],
+                    "ambulance_id": decision["ambulance_id"],
                     "color": "red" if score == 5 else "orange"
                 })
+ 
+# ---- SUIVI EN DIRECT ----
+ambulances = store.list_ambulances()
+missions = store.active_missions()
+ 
+# N'affiche rien : surveille seulement, puis redessine la page si un chauffeur
+# a changé quelque chose
+@st.fragment(run_every=3)
+def watch_missions(displayed):
+    if store.active_missions() != displayed:
+        st.rerun()
+ 
+watch_missions(missions)
+ 
+st.subheader("📡 Missions en cours")
+if missions:
+    st.dataframe(pd.DataFrame([
+        {
+            "Mission": m["id"],
+            "Ambulance": m["ambulance_id"],
+            "Statut": store.STATUS_LABELS[m["status"]],
+            "Type": m["emergency_type"],
+            "Score": f"{m['triage_score']}/5",
+            "ETA (min)": m["eta_minutes"]
+        }
+        for m in missions
+    ]), use_container_width=True, hide_index=True)
+else:
+    st.info("Aucune mission en cours : toutes les ambulances sont disponibles.")
+ 
+# Les routes ne restent affichées que pendant le trajet vers le patient
+en_route = {a["id"] for a in ambulances if a["status"] == "en_route"}
+single_route = st.session_state.route_coords if st.session_state.amb_chosen_id in en_route else None
+multiple_routes = [r for r in st.session_state.multiple_routes if r["ambulance_id"] in en_route]
  
 # ---- AFFICHAGE MÉTRIQUES ALERTE SIMPLE ----
 if st.session_state.decision:
@@ -200,6 +242,8 @@ if st.session_state.decision:
         st.info("ℹ️ Niveau faible → Famille notifiée uniquement")
     elif decision["action"] == "notify_clinic":
         st.warning("⚠️ Niveau 3 → Clinique proche alertée")
+    elif decision["action"] == "no_ambulance_available":
+        st.error("🚨 Aucune ambulance disponible pour ce patient !")
  
 # ---- AFFICHAGE SIMULATION MULTIPLE ----
 if st.session_state.multiple_results:
@@ -224,8 +268,8 @@ m = folium.Map(location=[36.8188, 10.1663], zoom_start=13)
 for amb in ambulances:
     folium.Marker(
         location=[amb["lat"], amb["lon"]],
-        popup=f"🚑 {amb['id']}",
-        icon=folium.Icon(color="blue", icon="plus-sign")
+        popup=f"{amb['id']} — {store.STATUS_LABELS[amb['status']]}",
+        icon=folium.Icon(color="blue" if amb["status"] == "available" else "gray", icon="plus-sign")
     ).add_to(m)
  
 for hop in hopitaux:
@@ -243,9 +287,9 @@ if not st.session_state.multiple_results:
         icon=folium.Icon(color="red", icon="user")
     ).add_to(m)
  
-if st.session_state.route_coords:
+if single_route:
     folium.PolyLine(
-        st.session_state.route_coords,
+        single_route,
         color="red", weight=5, opacity=0.8,
         tooltip="Route optimale"
     ).add_to(m)
@@ -259,7 +303,7 @@ for i, r in enumerate(st.session_state.multiple_results):
         icon=folium.Icon(color=colors[i % len(colors)], icon="user")
     ).add_to(m)
  
-for route in st.session_state.multiple_routes:
+for route in multiple_routes:
     folium.PolyLine(
         route["coords"],
         color=route["color"],
@@ -267,4 +311,12 @@ for route in st.session_state.multiple_routes:
         tooltip=route["emg_id"]
     ).add_to(m)
  
-st_folium(m, width=1200, height=600)
+# Zoome sur les routes affichées
+visible_points = list(single_route or [])
+for route in multiple_routes:
+    visible_points += route["coords"]
+visible_points += [(r["lat"], r["lon"]) for r in st.session_state.multiple_results]
+if visible_points:
+    m.fit_bounds(folium.PolyLine(visible_points).get_bounds())
+ 
+st_folium(m, use_container_width=True, height=600, returned_objects=[])

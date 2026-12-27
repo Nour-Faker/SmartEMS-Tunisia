@@ -24,6 +24,7 @@ SmartEMS-Tunisia/
 ├── router.py              # Algorithme A* + reroutage dynamique
 ├── triage_scorer.py       # Score de priorité 1 à 5
 ├── dispatcher.py          # Sélection meilleure ambulance
+├── store.py               # État partagé dispatcher/chauffeurs (SQLite)
 ├── emergency_generator.py # Simulation multiple urgences
 ├── main.py                # Chef d'orchestre
 ├── dashboard.py           # Interface dispatcher
@@ -31,10 +32,10 @@ SmartEMS-Tunisia/
 └── home.py                # Page d'accueil
 
 ## ⚙️ Installation
-pip install osmnx networkx folium streamlit streamlit-folium pandas numpy plotly scikit-learn
+py -m pip install -r requirements.txt
 
 ## 🚀 Lancement
-# Page d'accueil
+# Page d'accueil (donne accès aux deux interfaces)
 py -m streamlit run home.py --server.port 8500
 
 # Dashboard dispatcher
@@ -42,6 +43,9 @@ py -m streamlit run dashboard.py --server.port 8501
 
 # Interface chauffeur
 py -m streamlit run driver.py --server.port 8502
+
+## ✅ Tests
+py -m pytest
 
 ## 🛠️ Stack Technique
 | Outil | Rôle |
