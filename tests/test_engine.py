@@ -1,9 +1,12 @@
+import sqlite3
+
 import networkx as nx
 import pytest
 
+import hospitals
 import store
 from dispatcher import dispatch_missions
-from router import calculate_route, crossroads_near_middle, edge_ahead, reroute
+from router import calculate_route, crossroads_near_middle, distance_km, edge_ahead, reroute
 
 
 @pytest.fixture
@@ -48,6 +51,11 @@ def test_travel_time_uses_fastest_parallel_edge(G):
 
 def test_edge_ahead_is_none_at_destination(G):
     assert edge_ahead(G, [1, 2, 4], *PATIENT) is None
+
+
+def test_distance_accounts_for_latitude():
+    # AMB-02 -> La Marsa : 12,7 km à vol d'oiseau
+    assert distance_km(36.85, 10.19, 36.8878, 10.3247) == pytest.approx(12.7, abs=0.1)
 
 
 def test_simulated_position_is_where_a_detour_exists(G):
@@ -96,10 +104,13 @@ def test_dispatch_retries_when_ambulance_is_taken_meanwhile(G, monkeypatch):
 
 def test_mission_lifecycle_frees_the_ambulance():
     mission = store.create_mission("AMB-01", alert(), 1)
-    for step in ["en_route", "on_scene", "at_hospital"]:
+    for step in ["en_route", "on_scene", "to_hospital", "at_hospital"]:
         assert store.list_ambulances()[0]["status"] == step
-        assert store.advance_mission(mission, step)
-        assert not store.advance_mission(mission, step)  # double clic
+        for expected in (True, False):  # le double clic est ignoré
+            if step == "on_scene":
+                assert store.start_transport(mission, "La Rabta", 7) is expected
+            else:
+                assert store.advance_mission(mission, step) is expected
     assert store.list_ambulances()[0]["status"] == "available"
 
 
@@ -109,3 +120,48 @@ def test_mission_is_not_transferred_to_a_busy_ambulance():
     assert not store.reassign_mission(mission, "AMB-02", 1)
     assert store.reassign_mission(mission, "AMB-03", 1)
     assert store.list_ambulances()[0]["status"] == "available"
+
+
+def test_first_version_database_is_upgraded_without_losing_missions(tmp_path, monkeypatch):
+    path = tmp_path / "v1.db"
+    conn = sqlite3.connect(path)
+    conn.executescript("""
+        CREATE TABLE missions (id INTEGER PRIMARY KEY AUTOINCREMENT, ambulance_id TEXT NOT NULL,
+            emergency_type TEXT NOT NULL, triage_score INTEGER NOT NULL, patient_lat REAL NOT NULL,
+            patient_lon REAL NOT NULL, eta_minutes REAL NOT NULL,
+            status TEXT NOT NULL DEFAULT 'en_route'
+            CHECK (status IN ('en_route', 'on_scene', 'at_hospital', 'completed')),
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
+        CREATE UNIQUE INDEX one_active_mission ON missions (ambulance_id) WHERE status != 'completed';
+        INSERT INTO missions (ambulance_id, emergency_type, triage_score, patient_lat, patient_lon,
+            eta_minutes, status) VALUES ('AMB-02', 'stroke', 5, 36.8, 10.1, 3, 'on_scene');
+    """)
+    conn.close()
+    monkeypatch.setenv("SMARTEMS_DB", str(path))
+    mission = store.active_mission("AMB-02")
+    assert mission["emergency_type"] == "stroke"
+    assert store.start_transport(mission["id"], "Institut de Neurologie", 4)
+    assert store.create_mission("AMB-02", alert(), 1) is None
+
+
+@pytest.fixture
+def two_hospitals(monkeypatch):
+    near = {"name": "proche", "lat": 36.81, "lon": 10.11, "treats": {"fall"}}
+    far = {"name": "neuro", "lat": 36.80, "lon": 10.12, "treats": {"stroke", "fall"}}
+    monkeypatch.setattr(hospitals, "HOSPITALS", [far, near])
+
+
+def test_nearest_suitable_hospital_is_chosen(G, two_hospitals):
+    assert hospitals.choose_hospital(G, *START, "fall")[0]["name"] == "proche"
+    assert hospitals.choose_hospital(G, *START, "stroke")[0]["name"] == "neuro"
+
+
+def test_unsuitable_hospital_is_better_than_none(G, two_hospitals):
+    blocked = [(2, 4), (3, 4)]  # l'hôpital adapté est inaccessible
+    assert hospitals.choose_hospital(G, *START, "stroke", blocked)[0]["name"] == "proche"
+
+
+def test_every_emergency_type_has_a_suitable_hospital():
+    from triage_scorer import URGENCY_LEVELS
+    for emergency in URGENCY_LEVELS:
+        assert any(emergency in h["treats"] for h in hospitals.HOSPITALS), emergency

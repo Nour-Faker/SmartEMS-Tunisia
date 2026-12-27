@@ -15,18 +15,26 @@ STATIONS = [
     {"id": "AMB-03", "driver": "Chauffeur 3", "lat": 36.8000, "lon": 10.1800},
 ]
 
-# Étapes d'une mission, dans l'ordre
-STEPS = ["en_route", "on_scene", "at_hospital", "completed"]
+# Étapes confirmées par le chauffeur. on_scene -> to_hospital passe par
+# start_transport, car il faut choisir un hôpital.
+NEXT_STATUS = {
+    "en_route": "on_scene",
+    "to_hospital": "at_hospital",
+    "at_hospital": "completed",
+}
 
 STATUS_LABELS = {
     "available": "🟢 Disponible",
     "en_route": "🚑 En route",
     "on_scene": "🩺 Sur place",
+    "to_hospital": "🚨 Vers l'hôpital",
     "at_hospital": "🏥 À l'hôpital",
 }
 
-SCHEMA = """
-CREATE TABLE IF NOT EXISTS missions (
+# eta_minutes : temps de trajet de l'étape en cours (patient, puis hôpital)
+SCHEMA_VERSION = 2
+CREATE_MISSIONS = """
+CREATE TABLE missions (
     id             INTEGER PRIMARY KEY AUTOINCREMENT,
     ambulance_id   TEXT NOT NULL,
     emergency_type TEXT NOT NULL,
@@ -35,13 +43,43 @@ CREATE TABLE IF NOT EXISTS missions (
     patient_lon    REAL NOT NULL,
     eta_minutes    REAL NOT NULL,
     status         TEXT NOT NULL DEFAULT 'en_route'
-                   CHECK (status IN ('en_route', 'on_scene', 'at_hospital', 'completed')),
-    created_at     TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-);
--- Interdit deux missions actives pour la même ambulance
-CREATE UNIQUE INDEX IF NOT EXISTS one_active_mission
-    ON missions (ambulance_id) WHERE status != 'completed';
+                   CHECK (status IN ('en_route', 'on_scene', 'to_hospital',
+                                     'at_hospital', 'completed')),
+    created_at     TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    hospital       TEXT
+)
 """
+# Interdit deux missions actives pour la même ambulance
+CREATE_INDEX = """
+CREATE UNIQUE INDEX one_active_mission
+    ON missions (ambulance_id) WHERE status != 'completed'
+"""
+
+
+def _version(conn):
+    return conn.execute("PRAGMA user_version").fetchone()[0]
+
+
+def _prepare(conn):
+    """Crée la base, ou met à jour celle de la première version sans perdre ses missions"""
+    if _version(conn) == SCHEMA_VERSION:
+        return
+    with conn:
+        conn.execute("BEGIN IMMEDIATE")
+        if _version(conn) == SCHEMA_VERSION:  # une autre page vient de le faire
+            return
+        old = conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'missions'").fetchone()
+        if old:
+            conn.execute("DROP INDEX IF EXISTS one_active_mission")
+            conn.execute("ALTER TABLE missions RENAME TO missions_v1")
+        conn.execute(CREATE_MISSIONS)
+        conn.execute(CREATE_INDEX)
+        if old:
+            columns = ("id, ambulance_id, emergency_type, triage_score, patient_lat,"
+                       " patient_lon, eta_minutes, status, created_at")
+            conn.execute(f"INSERT INTO missions ({columns}) SELECT {columns} FROM missions_v1")
+            conn.execute("DROP TABLE missions_v1")
+        conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
 
 
 @contextmanager
@@ -52,7 +90,7 @@ def _connect():
     conn = sqlite3.connect(path, timeout=10)
     conn.row_factory = sqlite3.Row
     try:
-        conn.executescript(SCHEMA)
+        _prepare(conn)
         with conn:
             yield conn
     finally:
@@ -97,12 +135,30 @@ def advance_mission(mission_id, current_status):
     Passe à l'étape suivante. Retourne False si la mission a changé entre-temps
     (double clic, réinitialisation...).
     """
-    next_status = STEPS[STEPS.index(current_status) + 1]
     with _connect() as conn:
         return conn.execute(
             "UPDATE missions SET status = ? WHERE id = ? AND status = ?",
-            (next_status, mission_id, current_status),
+            (NEXT_STATUS[current_status], mission_id, current_status),
         ).rowcount == 1
+
+
+def start_transport(mission_id, hospital, eta_minutes):
+    """Patient à bord : départ vers l'hôpital choisi"""
+    with _connect() as conn:
+        return conn.execute(
+            "UPDATE missions SET status = 'to_hospital', hospital = ?, eta_minutes = ?"
+            " WHERE id = ? AND status = 'on_scene'",
+            (hospital, eta_minutes, mission_id),
+        ).rowcount == 1
+
+
+def change_hospital(mission_id, hospital, eta_minutes):
+    with _connect() as conn:
+        conn.execute(
+            "UPDATE missions SET hospital = ?, eta_minutes = ?"
+            " WHERE id = ? AND status = 'to_hospital'",
+            (hospital, eta_minutes, mission_id),
+        )
 
 
 def update_eta(mission_id, eta_minutes):

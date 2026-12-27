@@ -1,4 +1,5 @@
 import streamlit as st
+from hospitals import HOSPITALS
 
 def accueil():
     st.set_page_config(
@@ -29,9 +30,8 @@ def accueil():
     with col3:
         st.markdown("### 🏥 Services")
         st.write("Hôpitaux partenaires :")
-        st.write("- Hôpital La Rabta")
-        st.write("- Hôpital Charles Nicolle")
-        st.write("- Hôpital Mongi Slim")
+        for hospital in HOSPITALS:
+            st.write(f"- {hospital['name']}")
 
     st.markdown("---")
     st.info("📞 Urgences : Appelez le 190 (SAMU Tunisie)")

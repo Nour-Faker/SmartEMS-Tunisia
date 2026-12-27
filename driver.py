@@ -3,6 +3,7 @@ import folium
 import store
 from streamlit_folium import st_folium
 from map_loader import load_tunis_map
+from hospitals import HOSPITALS, choose_hospital, get_hospital
 from router import calculate_route, crossroads_near_middle, edge_ahead, reroute
 
 st.set_page_config(page_title="SmartEMS - Chauffeur", page_icon="🚑", layout="wide")
@@ -13,7 +14,7 @@ AMBULANCES = {s["id"]: s for s in store.STATIONS}
 defaults = {
     "logged_in": False,
     "ambulance_id": None,
-    "mission_id": None,
+    "leg": None,
     "driver_route": None,
     "driver_route_coords": None,
     "original_route_coords": None,
@@ -106,21 +107,32 @@ else:
     if st.session_state.transfer_notice:
         st.error(st.session_state.transfer_notice)
 
-    # ---- NOUVELLE MISSION : CALCUL DE LA ROUTE ----
-    if (mission["id"] if mission else None) != st.session_state.mission_id:
+    # ---- NOUVELLE ÉTAPE : CALCUL DE LA ROUTE ----
+    # Deux trajets par mission : base -> patient, puis patient -> hôpital
+    moving = bool(mission) and mission["status"] in ("en_route", "to_hospital")
+    patient = (mission["patient_lat"], mission["patient_lon"]) if mission else None
+    origin, destination = (amb_data["lat"], amb_data["lon"]), patient
+    if mission and mission["status"] == "to_hospital":
+        hospital = get_hospital(mission["hospital"])
+        origin, destination = patient, (hospital["lat"], hospital["lon"])
+
+    leg = (mission["id"], mission["status"]) if mission else None
+    if leg != st.session_state.leg:
+        previous = st.session_state.leg
+        same_mission = bool(leg and previous and leg[0] == previous[0])
+        # Les routes bloquées signalées restent bloquées pendant toute la mission
+        blocked = st.session_state.blocked_edges_log if same_mission else []
         for k in defaults:
             if k not in ("logged_in", "ambulance_id", "transfer_notice"):
                 st.session_state[k] = defaults[k]
-
+        st.session_state.leg = leg
+        st.session_state.blocked_edges_log = blocked
         if mission:
             st.session_state.transfer_notice = None
-            st.session_state.mission_id = mission["id"]
+
+        if moving:
             G = load_tunis_map()
-            route_info = calculate_route(
-                G,
-                amb_data["lat"], amb_data["lon"],
-                mission["patient_lat"], mission["patient_lon"]
-            )
+            route_info = calculate_route(G, *origin, *destination, blocked)
             if route_info:
                 coords = [(G.nodes[n]["y"], G.nodes[n]["x"]) for n in route_info["route"]]
                 st.session_state.driver_route = route_info
@@ -136,7 +148,7 @@ else:
     st.sidebar.markdown("---")
 
     report_obstacle = False
-    if mission and mission["status"] == "en_route":
+    if moving:
         st.sidebar.subheader("🚧 Signaler un problème")
         obstacle_type = st.sidebar.selectbox("Type d'obstacle", [
             "Route bloquée",
@@ -172,7 +184,7 @@ else:
         new_route = reroute(
             G,
             current_lat, current_lon,
-            mission["patient_lat"], mission["patient_lon"],
+            *destination,
             blocked_edges=st.session_state.blocked_edges_log
         )
 
@@ -186,6 +198,25 @@ else:
             st.session_state.obstacle_type = obstacle_type
             store.update_eta(mission["id"], new_route["travel_time_minutes"])
             st.rerun()
+
+        # ❌ Patient à bord : jamais de transfert, on cherche un autre hôpital
+        if mission["status"] == "to_hospital":
+            choice = choose_hospital(
+                G, current_lat, current_lon, mission["emergency_type"],
+                st.session_state.blocked_edges_log
+            )
+            if choice:
+                other_hospital, route = choice
+                st.session_state.driver_route = route
+                st.session_state.driver_route_coords = [
+                    (G.nodes[n]["y"], G.nodes[n]["x"]) for n in route["route"]
+                ]
+                st.session_state.rerouted = True
+                st.session_state.obstacle_type = obstacle_type
+                store.change_hospital(mission["id"], other_hospital["name"], route["travel_time_minutes"])
+                st.rerun()
+            st.error("❌ Aucun hôpital accessible ! Contactez le dispatcher.")
+            st.stop()
 
         # ❌ Aucune route → transfère la mission à l'ambulance libre la plus rapide
         candidates = []
@@ -221,30 +252,46 @@ else:
         with col2:
             st.metric("🎯 Priorité", f"{mission['triage_score']}/5")
         with col3:
-            if mission["status"] == "en_route":
+            if moving:
                 st.metric("⏱️ ETA", f"{mission['eta_minutes']} min")
             else:
                 st.metric("📍 Statut", store.STATUS_LABELS[mission["status"]])
 
-        if mission["status"] == "en_route":
+        if mission["hospital"]:
+            st.markdown(f"### 🏥 Destination : {mission['hospital']}")
+
+        if moving:
             if not st.session_state.driver_route:
-                st.error("❌ Aucune route trouvée vers ce patient. Contactez le dispatcher.")
+                st.error("❌ Aucune route trouvée vers cette destination. Contactez le dispatcher.")
             elif st.session_state.rerouted:
                 st.warning(
                     f"🚧 Obstacle : **{st.session_state.obstacle_type}** "
                     f"→ Nouvelle route calculée automatiquement !"
                 )
+            elif mission["status"] == "to_hospital":
+                st.success("✅ Patient à bord — suivez la route vers l'hôpital !")
             else:
                 st.success("✅ Nouvelle mission — suivez la route optimale !")
 
         next_step = {
             "en_route": "🩺 Je suis sur place",
-            "on_scene": "🏥 Arrivé à l'hôpital",
+            "on_scene": "🚨 Patient à bord, choisir l'hôpital",
+            "to_hospital": "🏥 Arrivé à l'hôpital",
             "at_hospital": "✅ Mission terminée",
         }[mission["status"]]
         if st.button(next_step, type="primary", use_container_width=True):
-            store.advance_mission(mission["id"], mission["status"])
-            st.rerun()
+            if mission["status"] != "on_scene":
+                store.advance_mission(mission["id"], mission["status"])
+                st.rerun()
+            choice = choose_hospital(
+                load_tunis_map(), *patient, mission["emergency_type"],
+                st.session_state.blocked_edges_log
+            )
+            if choice:
+                chosen, route = choice
+                store.start_transport(mission["id"], chosen["name"], route["travel_time_minutes"])
+                st.rerun()
+            st.error("❌ Aucun hôpital accessible ! Contactez le dispatcher.")
 
     # ---- CARTE ----
     m = folium.Map(location=[36.8188, 10.1663], zoom_start=13)
@@ -262,7 +309,15 @@ else:
             icon=folium.Icon(color="red", icon="user")
         ).add_to(m)
 
-    if mission and mission["status"] == "en_route" and st.session_state.driver_route_coords:
+    for h in HOSPITALS:
+        is_destination = bool(mission) and mission["hospital"] == h["name"]
+        folium.Marker(
+            location=[h["lat"], h["lon"]],
+            popup=f"🏥 {h['name']}",
+            icon=folium.Icon(color="darkgreen" if is_destination else "lightgreen", icon="heart")
+        ).add_to(m)
+
+    if moving and st.session_state.driver_route_coords:
         # Route originale en pointillés
         if st.session_state.rerouted:
             folium.PolyLine(
