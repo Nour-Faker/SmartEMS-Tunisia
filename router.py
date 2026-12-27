@@ -1,5 +1,6 @@
 import osmnx as ox
 import networkx as nx
+from traffic import traffic_level
 
 DEFAULT_TRAVEL_TIME = 60
 
@@ -15,29 +16,34 @@ def is_covered(G, lat, lon, max_meters=1000):
     node = G.nodes[get_nearest_node(G, lat, lon)]
     return ox.distance.great_circle(lat, lon, node["y"], node["x"]) <= max_meters
 
-def _fastest_time(parallel_edges):
-    """Temps du tronçon le plus rapide entre deux noeuds voisins"""
-    return min(d.get("travel_time", DEFAULT_TRAVEL_TIME) for d in parallel_edges.values())
+def _fastest_time(parallel_edges, traffic):
+    """Temps du tronçon le plus rapide entre deux noeuds voisins, trafic compris"""
+    return min(
+        d.get("travel_time", DEFAULT_TRAVEL_TIME) * traffic["major" if d.get("major") else "minor"]
+        for d in parallel_edges.values()
+    )
 
-def calculate_route(G, origin_lat, origin_lon, dest_lat, dest_lon, blocked_edges=()):
+def calculate_route(G, origin_lat, origin_lon, dest_lat, dest_lon, blocked_edges=(), hour=None):
     """
     Calcule la route la plus rapide entre deux points.
     Les edges bloqués sont ignorés dans les deux sens. Retourne None si aucune route.
+    hour : heure de la journée (0-23) pour le trafic ; None = trafic fluide.
     """
     blocked = set(blocked_edges) | {(v, u) for u, v in blocked_edges}
+    traffic = traffic_level(hour)
     origin_node = get_nearest_node(G, origin_lat, origin_lon)
     dest_node   = get_nearest_node(G, dest_lat, dest_lon)
 
     def weight(u, v, parallel_edges):
         # None = edge invisible pour NetworkX
-        return None if (u, v) in blocked else _fastest_time(parallel_edges)
+        return None if (u, v) in blocked else _fastest_time(parallel_edges, traffic)
 
     try:
         route = nx.astar_path(G, origin_node, dest_node, weight=weight)
     except nx.NetworkXNoPath:
         return None
 
-    total_time = sum(_fastest_time(G[u][v]) for u, v in zip(route, route[1:]))
+    total_time = sum(_fastest_time(G[u][v], traffic) for u, v in zip(route, route[1:]))
     return {
         "route": route,
         "travel_time_seconds": total_time,
@@ -68,8 +74,8 @@ def crossroads_near_middle(G, route):
     ]
     return route[min(candidates, key=lambda i: abs(i - middle), default=middle)]
 
-def reroute(G, current_lat, current_lon, dest_lat, dest_lon, blocked_edges=()):
+def reroute(G, current_lat, current_lon, dest_lat, dest_lon, blocked_edges=(), hour=None):
     """
     Recalcule une nouvelle route en évitant les edges bloqués
     """
-    return calculate_route(G, current_lat, current_lon, dest_lat, dest_lon, blocked_edges)
+    return calculate_route(G, current_lat, current_lon, dest_lat, dest_lon, blocked_edges, hour)

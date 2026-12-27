@@ -1,3 +1,4 @@
+from datetime import datetime
 import streamlit as st
 import store
 import folium
@@ -8,6 +9,7 @@ from triage_scorer import calculate_triage_score
 from dispatcher import dispatch_missions
 from router import calculate_route, distance_km, is_covered
 from hospitals import HOSPITALS
+from traffic import traffic_level
 from emergency_generator import generate_emergencies
  
 st.set_page_config(page_title="SmartEMS Tunisia", page_icon="🚑", layout="wide")
@@ -44,6 +46,10 @@ emergency_type = st.sidebar.selectbox("Type d'urgence", [
 ])
 patient_lat = st.sidebar.number_input("Latitude patient", value=36.8350, format="%.5f")
 patient_lon = st.sidebar.number_input("Longitude patient", value=10.1900, format="%.5f")
+if "hour" not in st.session_state:
+    st.session_state.hour = datetime.now().hour
+hour = st.sidebar.slider("Heure de la journée", 0, 23, key="hour", format="%dh")
+st.sidebar.caption(traffic_level(hour)["label"])
 simulate = st.sidebar.button("🚨 Lancer l'alerte")
  
 st.sidebar.markdown("---")
@@ -81,7 +87,8 @@ if simulate:
         "emergency_type": emergency_type,
         "triage_score": score,
         "patient_lat": patient_lat,
-        "patient_lon": patient_lon
+        "patient_lon": patient_lon,
+        "hour": hour
     }
  
     [(_, decision)] = dispatch_missions(G, [alert])
@@ -97,7 +104,7 @@ if simulate:
  
         data = []
         for amb in ambulances:
-            route_info = calculate_route(G, amb["lat"], amb["lon"], patient_lat, patient_lon)
+            route_info = calculate_route(G, amb["lat"], amb["lon"], patient_lat, patient_lon, hour=hour)
             dist = distance_km(amb["lat"], amb["lon"], patient_lat, patient_lon)
             eta = route_info["travel_time_minutes"] if route_info else "N/A"
             is_best = "✅ Choisie" if amb["id"] == decision["ambulance_id"] else store.STATUS_LABELS[amb["status"]]
@@ -109,7 +116,7 @@ if simulate:
             })
         st.session_state.df = pd.DataFrame(data)
  
-        route_info = calculate_route(G, amb_chosen["lat"], amb_chosen["lon"], patient_lat, patient_lon)
+        route_info = calculate_route(G, amb_chosen["lat"], amb_chosen["lon"], patient_lat, patient_lon, hour=hour)
         if route_info:
             st.session_state.route_coords = [
                 (G.nodes[n]["y"], G.nodes[n]["x"]) for n in route_info["route"]
@@ -132,6 +139,7 @@ if simulate_multiple:
             "triage_score": calculate_triage_score(emg["type"], distance_km=5)["score"],
             "patient_lat": emg["lat"],
             "patient_lon": emg["lon"],
+            "hour": hour,
             "emergency": emg
         }
         for emg in emergencies
@@ -158,7 +166,8 @@ if simulate_multiple:
             route_info = calculate_route(
                 G,
                 amb_chosen["lat"], amb_chosen["lon"],
-                emg["lat"], emg["lon"]
+                emg["lat"], emg["lon"],
+                hour=hour
             )
             if route_info:
                 coords = [
