@@ -1,7 +1,8 @@
 import networkx as nx
 import pytest
 
-from dispatcher import dispatch_all
+import store
+from dispatcher import dispatch_missions
 from router import calculate_route, crossroads_near_middle, edge_ahead, reroute
 
 
@@ -54,10 +55,57 @@ def test_simulated_position_is_where_a_detour_exists(G):
     assert crossroads_near_middle(G, [1, 2, 4]) == 1
 
 
+def alert(name="cardiac_arrest", score=5):
+    return {"emergency_type": name, "triage_score": score,
+            "patient_lat": PATIENT[0], "patient_lon": PATIENT[1]}
+
+
 def test_most_urgent_patient_gets_the_last_ambulance(G):
-    ambulances = [{"id": "A", "lat": START[0], "lon": START[1], "status": "available"}]
-    alerts = [{"id": name, "triage_score": score,
-               "patient_lat": PATIENT[0], "patient_lon": PATIENT[1]}
-              for name, score in [("respiratory", 4), ("cardiac", 5)]]
-    results = [(a["id"], d["action"]) for a, d in dispatch_all(G, ambulances, alerts)]
-    assert results == [("cardiac", "dispatch"), ("respiratory", "no_ambulance_available")]
+    store.create_mission("AMB-02", alert(), 1)
+    store.create_mission("AMB-03", alert(), 1)
+    results = dispatch_missions(G, [alert("respiratory", 4), alert("cardiac_arrest", 5)])
+    assert [(a["emergency_type"], d["action"]) for a, d in results] == [
+        ("cardiac_arrest", "dispatch"), ("respiratory", "no_ambulance_available")]
+    assert store.active_mission("AMB-01")["emergency_type"] == "cardiac_arrest"
+
+
+def test_low_priority_alert_creates_no_mission(G):
+    dispatch_missions(G, [alert("fall", 2)])
+    assert store.active_missions() == []
+
+
+def test_ambulance_cannot_have_two_active_missions():
+    assert store.create_mission("AMB-01", alert(), 1)
+    assert store.create_mission("AMB-01", alert(), 1) is None
+
+
+def test_dispatch_retries_when_ambulance_is_taken_meanwhile(G, monkeypatch):
+    real_create, calls = store.create_mission, []
+
+    def raced(ambulance_id, a, eta):
+        if not calls:
+            real_create(ambulance_id, a, eta)  # un autre dispatcher passe avant
+        calls.append(ambulance_id)
+        return real_create(ambulance_id, a, eta)
+
+    monkeypatch.setattr(store, "create_mission", raced)
+    [(_, decision)] = dispatch_missions(G, [alert()])
+    assert decision["action"] == "dispatch"
+    assert len(set(calls)) == 2
+
+
+def test_mission_lifecycle_frees_the_ambulance():
+    mission = store.create_mission("AMB-01", alert(), 1)
+    for step in ["en_route", "on_scene", "at_hospital"]:
+        assert store.list_ambulances()[0]["status"] == step
+        assert store.advance_mission(mission, step)
+        assert not store.advance_mission(mission, step)  # double clic
+    assert store.list_ambulances()[0]["status"] == "available"
+
+
+def test_mission_is_not_transferred_to_a_busy_ambulance():
+    mission = store.create_mission("AMB-01", alert(), 1)
+    store.create_mission("AMB-02", alert(), 1)
+    assert not store.reassign_mission(mission, "AMB-02", 1)
+    assert store.reassign_mission(mission, "AMB-03", 1)
+    assert store.list_ambulances()[0]["status"] == "available"

@@ -4,3 +4,6 @@ __pycache__/
 
 # Cache HTTP OSMnx (régénérable) ; data/tunis_graph.pkl reste versionné
 /cache/
+
+# État de la démo
+/data/smartems.db*

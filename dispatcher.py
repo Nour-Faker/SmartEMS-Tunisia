@@ -1,3 +1,4 @@
+import store
 from router import calculate_route
 
 def find_best_ambulance(G, ambulances, patient_lat, patient_lon):
@@ -64,10 +65,20 @@ def dispatch(G, ambulances, alert):
     
     return {"action": "no_ambulance_available", "ambulance": None}
 
-def dispatch_all(G, ambulances, alerts):
+def dispatch_missions(G, alerts):
     """
-    Traite plusieurs alertes, la plus urgente d'abord.
+    Traite les alertes, la plus urgente d'abord, et enregistre les missions
+    pour que les chauffeurs les reçoivent.
     Retourne une liste de (alerte, décision) dans l'ordre de traitement.
     """
-    ordered = sorted(alerts, key=lambda a: a["triage_score"], reverse=True)
-    return [(alert, dispatch(G, ambulances, alert)) for alert in ordered]
+    results = []
+    for alert in sorted(alerts, key=lambda a: a["triage_score"], reverse=True):
+        while True:
+            decision = dispatch(G, store.list_ambulances(), alert)
+            if decision["action"] != "dispatch":
+                break
+            # None = ambulance prise par un autre dispatcher : on recommence
+            if store.create_mission(decision["ambulance_id"], alert, decision["eta_minutes"]):
+                break
+        results.append((alert, decision))
+    return results

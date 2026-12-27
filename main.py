@@ -1,14 +1,11 @@
 from map_loader import load_tunis_map
 from triage_scorer import calculate_triage_score
 from dispatcher import dispatch
+from store import STATIONS
 import json
 
 # Ambulances de Tunis (positions réelles des stations SAMU)
-ambulances = [
-    {"id": "AMB-01", "lat": 36.8190, "lon": 10.1658, "status": "available"},
-    {"id": "AMB-02", "lat": 36.8500, "lon": 10.1900, "status": "available"},
-    {"id": "AMB-03", "lat": 36.8000, "lon": 10.1800, "status": "available"},
-]
+ambulances = [{**station, "status": "available"} for station in STATIONS]
 
 def handle_alert(emergency_type, patient_lat, patient_lon):
     print(f"\n🚨 ALERTE REÇUE : {emergency_type}")
