@@ -83,7 +83,7 @@ def test_driver_receives_and_completes_dispatched_mission():
 
     # Reconnexion à chaque étape : la mission doit survivre à un rechargement
     # (et AppTest garde des widgets disparus après st.rerun)
-    for button in ["sur place", "hôpital", "terminée"]:
+    for button in ["sur place", "Patient à bord", "Arrivé à l'hôpital", "terminée"]:
         click(login("AMB-02"), button)
     assert "en attente" in login("AMB-02").info[0].value
     dashboard.run()
@@ -113,6 +113,50 @@ def test_driver_is_rerouted_after_obstacle(amb):
     assert blocked & set(zip(original, original[1:]))
     new = at.session_state.driver_route["route"]
     assert not blocked & set(zip(new, new[1:]))
+
+
+def test_transport_goes_to_a_suitable_hospital_and_can_be_rerouted():
+    mission = store.create_mission("AMB-01", ALERT, 5)
+    store.advance_mission(mission, "en_route")
+    click(login("AMB-01"), "Patient à bord")
+    assert store.active_mission("AMB-01")["hospital"] == "Institut de Neurologie"
+    at = login("AMB-01")
+    assert at.session_state.driver_route["route"]
+    click(at, "Signaler")
+    assert at.session_state.rerouted
+    assert store.active_mission("AMB-01")["hospital"] == "Institut de Neurologie"
+
+
+def test_blocked_ambulance_with_patient_changes_hospital_not_ambulance(monkeypatch):
+    import router
+    mission = store.create_mission("AMB-01", ALERT, 5)
+    store.advance_mission(mission, "en_route")
+    store.start_transport(mission, "Mongi Slim", 9)
+    at = login("AMB-01")
+    monkeypatch.setattr(router, "reroute", lambda *a, **k: None)
+    click(at, "Signaler")
+    current = store.active_mission("AMB-01")
+    assert current["id"] == mission
+    assert current["hospital"] == "Institut de Neurologie"
+
+
+def test_alert_outside_the_map_is_refused():
+    at = open_page("dashboard.py")
+    at.sidebar.number_input[0].set_value(35.82)  # Sousse
+    at.sidebar.number_input[1].set_value(10.63)
+    click(at, "Lancer")
+    assert any("hors de la zone" in e.value for e in at.error)
+    assert store.active_missions() == []
+
+
+def test_map_covers_every_zone_and_hospital():
+    from emergency_generator import TUNIS_ZONES
+    from hospitals import HOSPITALS
+    from map_loader import load_tunis_map
+    from router import is_covered
+    G = load_tunis_map()
+    for place in TUNIS_ZONES + HOSPITALS:
+        assert is_covered(G, place["lat"], place["lon"], max_meters=500), place["name"]
 
 
 def test_trapped_driver_transfers_mission_to_free_ambulance(monkeypatch):

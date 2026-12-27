@@ -1,13 +1,13 @@
 import streamlit as st
 import store
 import folium
-import math
 import pandas as pd
 from streamlit_folium import st_folium
 from map_loader import load_tunis_map
 from triage_scorer import calculate_triage_score
 from dispatcher import dispatch_missions
-from router import calculate_route
+from router import calculate_route, distance_km, is_covered
+from hospitals import HOSPITALS
 from emergency_generator import generate_emergencies
  
 st.set_page_config(page_title="SmartEMS Tunisia", page_icon="🚑", layout="wide")
@@ -36,20 +36,14 @@ if "multiple_routes" not in st.session_state:
  
 ambulances = store.list_ambulances()
  
-hopitaux = [
-    {"name": "Charles Nicolle", "lat": 36.8342, "lon": 10.1730},
-    {"name": "La Rabta",        "lat": 36.8200, "lon": 10.1800},
-    {"name": "Mongi Slim",      "lat": 36.8600, "lon": 10.1950},
-]
- 
 # ---- SIDEBAR ----
 st.sidebar.title("🚨 Simuler une Alerte")
 emergency_type = st.sidebar.selectbox("Type d'urgence", [
     "cardiac_arrest", "stroke", "severe_accident",
     "respiratory", "minor_accident", "fall", "general"
 ])
-patient_lat = st.sidebar.number_input("Latitude patient", value=36.8350)
-patient_lon = st.sidebar.number_input("Longitude patient", value=10.1900)
+patient_lat = st.sidebar.number_input("Latitude patient", value=36.8350, format="%.5f")
+patient_lon = st.sidebar.number_input("Longitude patient", value=10.1900, format="%.5f")
 simulate = st.sidebar.button("🚨 Lancer l'alerte")
  
 st.sidebar.markdown("---")
@@ -67,6 +61,11 @@ if st.sidebar.button("♻️ Réinitialiser la démo", help="Termine toutes les 
     st.session_state.multiple_routes = []
  
 # ---- LOGIQUE ALERTE SIMPLE ----
+if simulate and not is_covered(load_tunis_map(), patient_lat, patient_lon):
+    simulate = False
+    st.session_state.decision = None
+    st.error("📍 Position hors de la zone couverte (Grand Tunis) : aucune ambulance envoyée. Vérifiez les coordonnées.")
+ 
 if simulate:
     st.session_state.route_coords = None
     st.session_state.df = None
@@ -99,9 +98,7 @@ if simulate:
         data = []
         for amb in ambulances:
             route_info = calculate_route(G, amb["lat"], amb["lon"], patient_lat, patient_lon)
-            dlat = patient_lat - amb["lat"]
-            dlon = patient_lon - amb["lon"]
-            dist = round(math.sqrt(dlat**2 + dlon**2) * 111, 2)
+            dist = distance_km(amb["lat"], amb["lon"], patient_lat, patient_lon)
             eta = route_info["travel_time_minutes"] if route_info else "N/A"
             is_best = "✅ Choisie" if amb["id"] == decision["ambulance_id"] else store.STATUS_LABELS[amb["status"]]
             data.append({
@@ -197,6 +194,7 @@ if missions:
             "Statut": store.STATUS_LABELS[m["status"]],
             "Type": m["emergency_type"],
             "Score": f"{m['triage_score']}/5",
+            "Destination": m["hospital"] or "Patient",
             "ETA (min)": m["eta_minutes"]
         }
         for m in missions
@@ -229,9 +227,10 @@ if st.session_state.decision:
     with col4:
         if decision["action"] == "dispatch":
             amb_chosen = next(a for a in ambulances if a["id"] == decision["ambulance_id"])
-            dlat = st.session_state.patient_lat - amb_chosen["lat"]
-            dlon = st.session_state.patient_lon - amb_chosen["lon"]
-            distance = round(math.sqrt(dlat**2 + dlon**2) * 111, 2)
+            distance = distance_km(
+                amb_chosen["lat"], amb_chosen["lon"],
+                st.session_state.patient_lat, st.session_state.patient_lon
+            )
             st.metric("📍 Distance", f"{distance} km")
  
     if decision["action"] == "dispatch" and st.session_state.df is not None:
@@ -272,7 +271,7 @@ for amb in ambulances:
         icon=folium.Icon(color="blue" if amb["status"] == "available" else "gray", icon="plus-sign")
     ).add_to(m)
  
-for hop in hopitaux:
+for hop in HOSPITALS:
     folium.Marker(
         location=[hop["lat"], hop["lon"]],
         popup=f"🏥 {hop['name']}",
