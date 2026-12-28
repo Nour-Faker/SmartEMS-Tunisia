@@ -64,6 +64,12 @@ def test_limit_of_zero_is_first_come_first_served():
     assert list(solve(GreedyPolicy(max_wait_minutes=0), emergencies, {"A": [5, 5]})) == [2]
 
 
+def test_another_cost_changes_the_choice_but_not_the_announced_time():
+    distance = {"A": 1, "B": 2}  # A est plus près à vol d'oiseau, B arrive plus vite
+    policy = GreedyPolicy(cost=lambda a, e: distance[a.id])
+    assert solve(policy, [patient(1)], {"A": [20], "B": [8]}) == {1: ("A", 20)}
+
+
 def test_unreachable_patient_does_not_use_an_ambulance():
     assert solve(GreedyPolicy(), [patient(1), patient(2, level=4)], {"A": [None, 7]}) == {2: ("A", 7)}
 

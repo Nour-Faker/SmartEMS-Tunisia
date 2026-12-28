@@ -25,6 +25,7 @@ import osmnx as ox
 from scipy.sparse import csr_matrix
 from scipy.sparse.csgraph import dijkstra
 
+from dispatcher import POLICY
 from map_loader import load_tunis_map
 from smartems.config import (
     AMBULANCE_LEVEL,
@@ -43,6 +44,8 @@ from smartems.config import (
     URGENCY_LEVELS,
     ZONE_SPREAD,
 )
+from smartems.dispatch import GreedyPolicy
+from smartems.domain import Ambulance, Emergency
 from traffic import traffic_level
 
 METHODS = ("simple", "trajet", "strict", "smartems")
@@ -111,6 +114,26 @@ def simulate(calls, first_index, fleet, method, times, straight_line):
     events = [(c["minute"], 0, i) for i, c in enumerate(calls)]
     heapq.heapify(events)
     free, waiting, response = set(range(fleet)), [], [None] * len(calls)
+    index = {BASES[a]["id"]: a for a in range(fleet)}
+
+    def row(ambulance):
+        return place[index[ambulance.id]]
+
+    def located(a):
+        spot = BASES[place[a]] if place[a] < first_hospital else HOSPITALS[place[a] - first_hospital]
+        return Ambulance(id=BASES[a]["id"], lat=spot["lat"], lon=spot["lon"], status="available")
+
+    def emergency(i, now):
+        c = calls[i]
+        return Emergency(id=i, emergency_type=c["type"], triage_score=c["score"], patient_lat=c["lat"],
+                         patient_lon=c["lon"], waiting_minutes=now - c["minute"])
+
+    policy = {
+        "simple": GreedyPolicy(max_wait_minutes=0, cost=lambda a, e: straight_line[row(a), first_index + e.id]),
+        "trajet": GreedyPolicy(max_wait_minutes=0),
+        "strict": GreedyPolicy(max_wait_minutes=None),
+        "smartems": POLICY,
+    }[method]
     while events:
         now, kind, item = heapq.heappop(events)
         if kind == 0:
@@ -119,21 +142,18 @@ def simulate(calls, first_index, fleet, method, times, straight_line):
             free.add(item)
         elif trips[item[0]] == item[1]:  # retour à la base terminé
             place[item[0]] = item[0]
-        while free and waiting:
-            def priority(i, now=now):
-                overdue = method == "smartems" and now - calls[i]["minute"] >= MAX_WAIT_MINUTES
-                level = MAX_LEVEL if overdue else calls[i]["score"]
-                return (-level if method in ("strict", "smartems") else 0, i)
-
-            patient = min(waiting, key=priority)
-            waiting.remove(patient)
-            column = first_index + patient
+        if free and waiting:
             label = traffic_level(int(now // 60) % 24)["label"]
-            travel = times.to_patient[label][:, column]
-            cost = straight_line[:, column] if method == "simple" else travel
-            ambulance = min(free, key=lambda a: (cost[place[a]], a))
+            decisions = policy.assign(
+                [emergency(i, now) for i in waiting], [located(a) for a in sorted(free)],
+                lambda a, e, table=times.to_patient[label]: table[row(a), first_index + e.id])
+        else:
+            decisions = []
+        for decision in decisions:
+            patient, ambulance = decision.emergency_id, index[decision.ambulance_id]
+            minutes, column = decision.eta_minutes, first_index + patient
+            waiting.remove(patient)
             free.remove(ambulance)
-            minutes = travel[place[ambulance]]
             response[patient] = now + minutes - calls[patient]["minute"]
 
             suitable = [h for h, x in enumerate(HOSPITALS) if calls[patient]["type"] in x["treats"]]

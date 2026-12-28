@@ -114,7 +114,7 @@ def _missions(condition, *values):
         rows = conn.execute(
             "SELECT *, (status = 'waiting' AND created_at <= datetime('now', ?)) AS overdue"
             f" FROM missions WHERE {condition}"
-            " ORDER BY CASE WHEN overdue THEN ? ELSE triage_score END DESC, id",
+            " ORDER BY CASE WHEN overdue THEN ? ELSE triage_score END DESC, created_at, id",
             (f"-{MAX_WAIT_MINUTES} minutes", *values, MAX_LEVEL),
         )
         return [dict(r) for r in rows]

@@ -20,6 +20,7 @@ def handle_alert(emergency_type, patient_lat, patient_lon):
 
     # Dispatch
     alert = {
+        "emergency_type": emergency_type,
         "triage_score": triage["score"],
         "patient_lat": patient_lat,
         "patient_lon": patient_lon,

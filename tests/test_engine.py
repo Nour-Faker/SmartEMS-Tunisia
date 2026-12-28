@@ -2,8 +2,10 @@ import sqlite3
 
 import networkx as nx
 import pytest
+from pydantic import ValidationError
 
 import hospitals
+import main
 import store
 from dispatcher import assign_waiting, dispatch_missions
 from router import calculate_route, crossroads_near_middle, distance_km, edge_ahead, reroute
@@ -80,6 +82,21 @@ def test_most_urgent_patient_gets_the_last_ambulance(G):
 def test_low_priority_alert_creates_no_mission(G):
     dispatch_missions(G, [alert("fall", 2)])
     assert store.active_missions() == []
+
+
+@pytest.mark.parametrize("error", [{"patient_lat": 500}, {"triage_score": 9}, {"emergency_type": "strok"}])
+def test_invalid_alert_is_refused_before_anything_is_saved(G, error):
+    with pytest.raises(ValidationError):
+        dispatch_missions(G, [alert(), {**alert(), **error}])
+    assert store.active_missions() == store.waiting_missions() == []
+
+
+def test_command_line_alert_sends_an_ambulance(G, monkeypatch):
+    monkeypatch.setattr(main, "load_tunis_map", lambda: G)
+    monkeypatch.setattr(main, "ambulances", [dict(a) for a in main.ambulances])
+    sent = [main.handle_alert("stroke", *PATIENT) for _ in range(4)]
+    assert len({d.get("ambulance_id") for d in sent[:3]}) == 3
+    assert [d["action"] for d in sent] == ["dispatch"] * 3 + ["no_ambulance_available"]
 
 
 def test_ambulance_cannot_have_two_active_missions():
@@ -214,6 +231,20 @@ def test_patient_waiting_too_long_is_no_longer_overtaken():
     wait_since(level4, store.MAX_WAIT_MINUTES + 1)
     assert [m["id"] for m in store.waiting_missions()] == [level4, level5]
     assert store.waiting_missions()[0]["triage_score"] == 4  # le score médical ne change pas
+
+
+def test_patients_are_served_in_the_displayed_order(G):
+    for ambulance in ("AMB-01", "AMB-02", "AMB-03"):
+        store.create_mission(ambulance, alert(), 1)
+    limit = store.MAX_WAIT_MINUTES
+    for score, waited in [(4, 5), (5, 1), (4, limit), (5, limit + 5), (4, limit - 1)]:
+        wait_since(store.create_mission(None, alert("respiratory", score), None), waited)
+    displayed, served = [m["id"] for m in store.waiting_missions()], []
+    while store.waiting_missions():
+        finish("AMB-01")
+        assign_waiting(G)
+        served.append(store.active_mission("AMB-01")["id"])
+    assert served == displayed
 
 
 def test_first_version_database_is_upgraded_without_losing_missions(tmp_path, monkeypatch):

@@ -4,6 +4,7 @@ import numpy as np
 import pytest
 
 import benchmark
+import dispatcher
 from map_loader import load_tunis_map
 from router import calculate_route
 
@@ -19,7 +20,8 @@ class FakeTimes:
 
 
 def call(minute, score):
-    return {"minute": minute, "score": score, "type": "stroke" if score == 5 else "respiratory"}
+    return {"minute": minute, "score": score, "type": "stroke" if score == 5 else "respiratory",
+            "lat": 36.8, "lon": 10.2}
 
 
 def simulate(calls, fleet, method, from_bases, distances):
@@ -47,6 +49,12 @@ def test_critical_patient_goes_first_unless_the_other_waited_too_long():
     long_wait = [call(0, 4), call(1, 4), call(41, 5)]
     assert order(long_wait, "strict") == [10, 97, 13]
     assert order(long_wait, "smartems") == [10, 53, 57]
+
+
+def test_simulation_follows_the_policy_of_the_app(monkeypatch):
+    calls = [call(0, 4), call(1, 4), call(41, 5)]
+    monkeypatch.setattr(dispatcher.POLICY, "max_wait_minutes", None)
+    assert order(calls, "smartems") == order(calls, "strict")
 
 
 def test_idle_ambulance_leaves_from_the_hospital_then_from_its_base():
