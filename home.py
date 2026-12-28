@@ -1,5 +1,7 @@
 import streamlit as st
+
 from hospitals import HOSPITALS
+
 
 def accueil():
     st.set_page_config(

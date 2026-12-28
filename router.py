@@ -1,5 +1,8 @@
-import osmnx as ox
+from itertools import pairwise
+
 import networkx as nx
+import osmnx as ox
+
 from traffic import traffic_level
 
 DEFAULT_TRAVEL_TIME = 60
@@ -43,7 +46,7 @@ def calculate_route(G, origin_lat, origin_lon, dest_lat, dest_lon, blocked_edges
     except nx.NetworkXNoPath:
         return None
 
-    total_time = sum(_fastest_time(G[u][v], traffic) for u, v in zip(route, route[1:]))
+    total_time = sum(_fastest_time(G[u][v], traffic) for u, v in pairwise(route))
     return {
         "route": route,
         "travel_time_seconds": total_time,

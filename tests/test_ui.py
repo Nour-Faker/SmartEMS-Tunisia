@@ -1,10 +1,12 @@
 """Parcours complets des pages Streamlit avec la vraie carte de Tunis."""
+from itertools import pairwise
+
 import pytest
 import streamlit as st
-import store
+from conftest import ROOT
 from streamlit.testing.v1 import AppTest
 
-from conftest import ROOT
+import store
 
 
 def open_page(name):
@@ -127,9 +129,9 @@ def test_driver_is_rerouted_after_obstacle(amb):
     assert store.active_mission(amb)["id"] == mission
     assert store.active_mission(amb)["eta_minutes"] < 99
     blocked = set(at.session_state.blocked_edges_log)
-    assert blocked & set(zip(original, original[1:]))
+    assert blocked & set(pairwise(original))
     new = at.session_state.driver_route["route"]
-    assert not blocked & set(zip(new, new[1:]))
+    assert not blocked & set(pairwise(new))
 
 
 def test_transport_goes_to_a_suitable_hospital_and_can_be_rerouted():

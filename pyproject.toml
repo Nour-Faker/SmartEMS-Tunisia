@@ -1,0 +1,16 @@
+[tool.ruff]
+line-length = 120
+target-version = "py314"
+
+[tool.ruff.lint]
+select = [
+    "E", "W",  # style (pycodestyle)
+    "F",       # noms inconnus, code inutilisé (pyflakes)
+    "I",       # ordre des imports
+    "B",       # erreurs probables (bugbear)
+    "UP",      # syntaxe Python moderne
+    "SIM",     # simplifications
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

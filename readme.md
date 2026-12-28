@@ -58,6 +58,9 @@ Méthode, contreparties et limites : [results/README.md](results/README.md)
 
 ## ✅ Tests
 py -m pytest
+py -m ruff check .
+
+GitHub Actions relance ces deux vérifications à chaque push.
 
 ## 🛠️ Stack Technique
 | Outil | Rôle |

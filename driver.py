@@ -1,12 +1,13 @@
-import streamlit as st
-from dispatcher import assign_waiting
 import folium
-import store
-from traffic import traffic_level
+import streamlit as st
 from streamlit_folium import st_folium
-from map_loader import load_tunis_map
+
+import store
+from dispatcher import assign_waiting
 from hospitals import HOSPITALS, choose_hospital, get_hospital
+from map_loader import load_tunis_map
 from router import calculate_route, crossroads_near_middle, edge_ahead, reroute
+from traffic import traffic_level
 
 st.set_page_config(page_title="SmartEMS - Chauffeur", page_icon="🚑", layout="wide")
 

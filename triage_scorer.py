@@ -17,12 +17,12 @@ def calculate_triage_score(emergency_type, distance_km):
     """
     # Score de base selon type
     base_score = URGENCY_LEVELS.get(emergency_type, 3)
-    
+
     # Bonus si patient loin (risque accru)
     distance_bonus = 1 if distance_km > 10 else 0
-    
+
     final_score = min(5, base_score + distance_bonus)
-    
+
     return {
         "score": final_score,
         "emergency_type": emergency_type,

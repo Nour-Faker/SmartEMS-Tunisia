@@ -21,6 +21,7 @@ def main():
     # Streamlit tourne dans ce même processus : ses pages réutilisent ce qui est chargé ici
     import folium  # noqa: F401
     import pandas  # noqa: F401
+
     from map_loader import load_tunis_map
     from router import calculate_route
     from store import STATIONS

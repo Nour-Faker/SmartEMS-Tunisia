@@ -3,6 +3,7 @@ import json
 from pathlib import Path
 
 import matplotlib
+
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 from matplotlib.patches import PathPatch
@@ -40,12 +41,12 @@ def draw(results):
     plt.rcParams["font.family"] = ["Segoe UI", "DejaVu Sans"]
     fig, axes = plt.subplots(1, 2, figsize=(12, 6.75), dpi=160)
     fig.subplots_adjust(left=0.06, right=0.98, top=0.7, bottom=0.22, wspace=0.14)
-    for ax, (group, measure, title, subtitle) in zip(axes, PANELS):
+    for ax, (group, measure, title, subtitle) in zip(axes, PANELS, strict=True):
         values = [groups[group][m][measure] for m in SERIES]
         top = max(values)
         ax.set_xlim(-0.6, len(SERIES) - 0.4)
         ax.set_ylim(0, top * 1.15)
-        for x, (value, (color, _)) in enumerate(zip(values, SERIES.values())):
+        for x, (value, (color, _)) in enumerate(zip(values, SERIES.values(), strict=True)):
             rounded_bar(ax, x - 0.08, 0.16, value, color)
             label = f"{value:.1f}".replace(".", ",") if measure == "mean" else f"{value:.0f}"
             ax.text(x, value + top * 0.02, label, ha="center", va="bottom", fontsize=14, color=INK,
@@ -66,7 +67,8 @@ def draw(results):
     fig.text(0.03, 0.88, "Délai entre l'appel et l'arrivée de l'ambulance, avec 3 ambulances (simulation)",
              fontsize=13, color=MUTED)
     fig.text(0.03, 0.045,
-             f"Simulation : {info['calls']} appels graves sur {info['days']} jours, {info['calls_per_hour']} par heure. "
+             f"Simulation : {info['calls']} appels graves sur {info['days']} jours, "
+             f"{info['calls_per_hour']} par heure. "
              "Trafic et durées supposés, pas des données du SAMU.\n"
              "Méthode simple : premier arrivé, premier servi, ambulance la plus proche à vol d'oiseau. "
              f"Limite : après {info['max_wait_minutes']} min d'attente, priorité maximale.",

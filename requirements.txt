@@ -13,3 +13,4 @@ matplotlib==3.10.9
 
 # Tests
 pytest==9.1.1
+ruff==0.17.8

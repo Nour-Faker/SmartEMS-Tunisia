@@ -87,7 +87,7 @@ class TravelTimes:
                 key = nodes[u], nodes[v]
                 time = d["travel_time"] * level["major" if d["major"] else "minor"] / 60
                 best[key] = min(time, best.get(key, time))
-            rows, cols = zip(*best)
+            rows, cols = zip(*best, strict=True)
             graph = csr_matrix((list(best.values()), (rows, cols)), shape=(len(nodes),) * 2)
             label = level["label"]
             self.to_patient[label] = dijkstra(graph, indices=base + hospital)[:, call]
@@ -115,7 +115,7 @@ def simulate(calls, first_index, fleet, method, times, straight_line):
         elif trips[item[0]] == item[1]:  # retour à la base terminé
             place[item[0]] = item[0]
         while free and waiting:
-            def priority(i):
+            def priority(i, now=now):
                 overdue = method == "smartems" and now - calls[i]["minute"] >= MAX_WAIT_MINUTES
                 level = 5 if overdue else calls[i]["score"]
                 return (-level if method in ("strict", "smartems") else 0, i)
@@ -157,7 +157,7 @@ def gain_interval(reference, other, rng):
     Minutes gagnées en moyenne, avec un intervalle à 95 % (bootstrap par journée,
     car les appels d'une même journée ne sont pas indépendants)
     """
-    gains = np.array([r.sum() - o.sum() for r, o in zip(reference, other)])
+    gains = np.array([r.sum() - o.sum() for r, o in zip(reference, other, strict=True)])
     counts = np.array([len(r) for r in reference])
     draws = rng.integers(0, len(gains), (5000, len(gains)))
     samples = gains[draws].sum(axis=1) / counts[draws].sum(axis=1)
@@ -189,13 +189,13 @@ def run(G):
     }
     for fleet in FLEETS:
         response = {
-            m: [np.array(simulate(d, s, fleet, m, times, straight_line)) for d, s in zip(days, starts)]
+            m: [np.array(simulate(d, s, fleet, m, times, straight_line)) for d, s in zip(days, starts, strict=True)]
             for m in METHODS
         }
         groups = {
             "all": response,
-            "critical": {m: [r[c] for r, c in zip(response[m], critical)] for m in METHODS},
-            "level4": {m: [r[~c] for r, c in zip(response[m], critical)] for m in METHODS},
+            "critical": {m: [r[c] for r, c in zip(response[m], critical, strict=True)] for m in METHODS},
+            "level4": {m: [r[~c] for r, c in zip(response[m], critical, strict=True)] for m in METHODS},
         }
         results["fleets"][fleet] = {
             name: {

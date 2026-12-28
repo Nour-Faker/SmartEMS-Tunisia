@@ -1,6 +1,7 @@
 import store
 from router import calculate_route
 
+
 def find_best_ambulance(G, ambulances, patient_lat, patient_lon, hour=None):
     """
     Choisit la meilleure ambulance disponible
@@ -8,12 +9,12 @@ def find_best_ambulance(G, ambulances, patient_lat, patient_lon, hour=None):
     """
     best = None
     best_time = float("inf")
-    
+
     for amb in ambulances:
         # Ignore les ambulances occupées
         if amb["status"] != "available":
             continue
-        
+
         # Calcule le temps de trajet réel
         route_info = calculate_route(
             G,
@@ -21,7 +22,7 @@ def find_best_ambulance(G, ambulances, patient_lat, patient_lon, hour=None):
             patient_lat, patient_lon,
             hour=hour
         )
-        
+
         if route_info and route_info["travel_time_seconds"] < best_time:
             best_time = route_info["travel_time_seconds"]
             best = {
@@ -29,7 +30,7 @@ def find_best_ambulance(G, ambulances, patient_lat, patient_lon, hour=None):
                 "route": route_info["route"],
                 "eta_minutes": route_info["travel_time_minutes"]
             }
-    
+
     return best
 
 def dispatch(G, ambulances, alert):
@@ -38,15 +39,15 @@ def dispatch(G, ambulances, alert):
     Reçoit une alerte et retourne la décision
     """
     score = alert["triage_score"]
-    
+
     # Niveaux 1-2 : pas de dispatch
     if score <= 2:
         return {"action": "notify_family", "ambulance": None}
-    
+
     # Niveau 3 : clinique seulement
     if score == 3:
         return {"action": "notify_clinic", "ambulance": None}
-    
+
     # Niveaux 4-5 : dispatch ambulance
     result = find_best_ambulance(
         G,
@@ -55,7 +56,7 @@ def dispatch(G, ambulances, alert):
         alert["patient_lon"],
         alert.get("hour")
     )
-    
+
     if result:
         result["ambulance"]["status"] = "dispatched"
         return {
@@ -64,7 +65,7 @@ def dispatch(G, ambulances, alert):
             "eta_minutes": result["eta_minutes"],
             "route": result["route"]
         }
-    
+
     return {"action": "no_ambulance_available", "ambulance": None}
 
 def assign_waiting(G):
@@ -112,5 +113,5 @@ def dispatch_missions(G, alerts):
     assign_waiting(G)
     return [
         (alert, current_decision(mission_id) if mission_id else dispatch(G, [], alert))
-        for alert, mission_id in zip(ordered, queued)
+        for alert, mission_id in zip(ordered, queued, strict=True)
     ]
