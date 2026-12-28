@@ -4,6 +4,7 @@ folium==0.20.0
 streamlit==1.57.0
 streamlit-folium==0.27.2
 pandas==3.0.2
+pydantic==2.13.3  # validation des données (smartems/domain)
 scikit-learn==1.8.0  # requis par osmnx.nearest_nodes
 
 # Simulation comparative (benchmark.py)
