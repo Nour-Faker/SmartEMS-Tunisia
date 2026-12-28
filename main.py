@@ -4,7 +4,7 @@ from dispatcher import dispatch
 from store import STATIONS
 from datetime import datetime
 
-# Ambulances de Tunis (positions réelles des stations SAMU)
+# Ambulances de la démo (positions supposées, voir store.py)
 ambulances = [{**station, "status": "available"} for station in STATIONS]
 
 def handle_alert(emergency_type, patient_lat, patient_lon):

@@ -11,6 +11,7 @@ from pathlib import Path
 
 from hospitals import get_hospital
 
+# Positions supposées pour la démo, pas les vraies bases du SAMU
 STATIONS = [
     {"id": "AMB-01", "driver": "Chauffeur 1", "lat": 36.8190, "lon": 10.1658},
     {"id": "AMB-02", "driver": "Chauffeur 2", "lat": 36.8500, "lon": 10.1900},

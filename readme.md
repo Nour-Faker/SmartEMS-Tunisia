@@ -12,19 +12,19 @@ Les services d'urgence en Tunisie souffrent de :
 
 ## 💡 Solution
 SmartEMS Tunisia est un système intelligent qui :
-- Reçoit les alertes d'un patch médical (niveaux 1 à 5)
+- Reçoit des alertes simulées et leur donne une priorité de 1 à 5
 - Dispatche automatiquement la meilleure ambulance
 - Met les patients en liste d'attente si tout est occupé : le plus urgent reçoit la prochaine ambulance libre
 - Fait passer en priorité maximale un patient qui attend depuis 30 minutes
 - Tient compte de la position de l'ambulance : elle peut repartir directement de l'hôpital
-- Calcule la route optimale avec l'algorithme A*
+- Calcule la route optimale avec l'algorithme de Dijkstra
 - Rereoute dynamiquement en cas d'obstacle
 - Change d'ambulance si aucune route n'est disponible
 
 ## 🏗️ Architecture
 SmartEMS-Tunisia/
 ├── map_loader.py          # Carte réelle du Grand Tunis (OSMnx)
-├── router.py              # Algorithme A* + reroutage dynamique
+├── router.py              # Algorithme de Dijkstra + reroutage dynamique
 ├── triage_scorer.py       # Score de priorité 1 à 5
 ├── dispatcher.py          # Sélection meilleure ambulance
 ├── store.py               # État partagé dispatcher/chauffeurs (SQLite)
@@ -63,7 +63,7 @@ py -m pytest
 | Outil | Rôle |
 |---|---|
 | OSMnx | Carte réelle de Tunis |
-| NetworkX | Algorithme A* |
+| NetworkX | Algorithme de Dijkstra |
 | Streamlit | Interface web |
 | Folium | Carte interactive |
 | Pandas | Traitement données |

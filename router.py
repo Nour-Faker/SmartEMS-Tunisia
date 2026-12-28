@@ -25,7 +25,7 @@ def _fastest_time(parallel_edges, traffic):
 
 def calculate_route(G, origin_lat, origin_lon, dest_lat, dest_lon, blocked_edges=(), hour=None):
     """
-    Calcule la route la plus rapide entre deux points.
+    Calcule la route la plus rapide entre deux points (algorithme de Dijkstra).
     Les edges bloqués sont ignorés dans les deux sens. Retourne None si aucune route.
     hour : heure de la journée (0-23) pour le trafic ; None = trafic fluide.
     """
@@ -39,7 +39,7 @@ def calculate_route(G, origin_lat, origin_lon, dest_lat, dest_lon, blocked_edges
         return None if (u, v) in blocked else _fastest_time(parallel_edges, traffic)
 
     try:
-        route = nx.astar_path(G, origin_node, dest_node, weight=weight)
+        route = nx.dijkstra_path(G, origin_node, dest_node, weight=weight)
     except nx.NetworkXNoPath:
         return None
 
