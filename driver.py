@@ -10,7 +10,6 @@ from router import calculate_route, crossroads_near_middle, edge_ahead, reroute
 
 st.set_page_config(page_title="SmartEMS - Chauffeur", page_icon="🚑", layout="wide")
 
-AMBULANCES = {s["id"]: s for s in store.STATIONS}
 
 # ---- SESSION STATE ----
 defaults = {
@@ -44,7 +43,7 @@ if not st.session_state.logged_in:
 
         amb_choice = st.selectbox(
             "Numéro d'ambulance",
-            list(AMBULANCES.keys()),
+            [s["id"] for s in store.STATIONS],
             index=0
         )
 
@@ -80,7 +79,7 @@ if not st.session_state.logged_in:
 # ==============================
 else:
     amb_id = st.session_state.ambulance_id
-    amb_data = AMBULANCES[amb_id]
+    amb_data = next(a for a in store.list_ambulances() if a["id"] == amb_id)
 
     # Header
     col_title, col_logout = st.columns([5, 1])
@@ -110,7 +109,7 @@ else:
         st.error(st.session_state.transfer_notice)
 
     # ---- NOUVELLE ÉTAPE : CALCUL DE LA ROUTE ----
-    # Deux trajets par mission : base -> patient, puis patient -> hôpital
+    # Deux trajets par mission : position actuelle -> patient, puis patient -> hôpital
     moving = bool(mission) and mission["status"] in ("en_route", "to_hospital")
     hour = mission["hour"] if mission else None
     patient = (mission["patient_lat"], mission["patient_lon"]) if mission else None
@@ -238,7 +237,9 @@ else:
                 candidates.append((route["travel_time_minutes"], other["id"]))
 
         for eta, other_id in sorted(candidates):
-            if store.reassign_mission(mission["id"], other_id, eta):
+            if store.reassign_mission(
+                mission["id"], amb_id, (current_lat, current_lon), other_id, eta
+            ):
                 st.session_state.transfer_notice = (
                     f"🚨 Aucune route disponible pour {amb_id} ! "
                     f"→ Mission transférée à **{other_id}** (ETA : {eta} min)"
@@ -250,6 +251,11 @@ else:
     # ---- AFFICHAGE STATUT ----
     if not mission:
         st.info("🟢 Disponible — en attente d'une mission du dispatcher...")
+        if store.is_away(amb_data):
+            st.caption("Retournez à la base. Une nouvelle mission peut arriver en chemin.")
+            if st.button("🏠 De retour à la base", use_container_width=True):
+                store.return_to_base(amb_id)
+                st.rerun()
     else:
         col1, col2, col3 = st.columns(3)
         with col1:
@@ -310,7 +316,8 @@ else:
     folium.Marker(
         location=[amb_data["lat"], amb_data["lon"]],
         popup=f"🚑 {amb_id}",
-        icon=folium.Icon(color="blue", icon="plus-sign")
+        icon=folium.Icon(color="blue", icon="plus-sign"),
+        z_index_offset=1000  # reste visible devant l'hôpital où elle attend
     ).add_to(m)
 
     if mission:

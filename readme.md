@@ -15,6 +15,8 @@ SmartEMS Tunisia est un système intelligent qui :
 - Reçoit les alertes d'un patch médical (niveaux 1 à 5)
 - Dispatche automatiquement la meilleure ambulance
 - Met les patients en liste d'attente si tout est occupé : le plus urgent reçoit la prochaine ambulance libre
+- Fait passer en priorité maximale un patient qui attend depuis 30 minutes
+- Tient compte de la position de l'ambulance : elle peut repartir directement de l'hôpital
 - Calcule la route optimale avec l'algorithme A*
 - Rereoute dynamiquement en cas d'obstacle
 - Change d'ambulance si aucune route n'est disponible
@@ -29,6 +31,7 @@ SmartEMS-Tunisia/
 ├── traffic.py             # Trafic selon l'heure
 ├── hospitals.py           # Hôpitaux et choix de la destination
 ├── emergency_generator.py # Simulation multiple urgences
+├── start.py               # Démarrage avec la carte déjà chargée
 ├── main.py                # Chef d'orchestre
 ├── dashboard.py           # Interface dispatcher
 ├── driver.py              # Interface chauffeur
@@ -39,8 +42,8 @@ SmartEMS-Tunisia/
 py -m pip install -r requirements.txt
 
 ## 🚀 Lancement
-# Page d'accueil (donne accès aux deux interfaces)
-py -m streamlit run home.py --server.port 8500
+# Recommandé : charge la carte avant d'ouvrir le navigateur (donne accès aux deux interfaces)
+py start.py
 
 # Dashboard dispatcher
 py -m streamlit run dashboard.py --server.port 8501
@@ -49,7 +52,8 @@ py -m streamlit run dashboard.py --server.port 8501
 py -m streamlit run driver.py --server.port 8502
 
 ## 📈 Résultats
-Avec 3 ambulances, les patients critiques attendent 6,7 minutes de moins en moyenne (simulation).
+Simulation avec 3 ambulances : la priorité aux plus urgents fait gagner 3 à 4 minutes aux patients critiques,
+mais certains patients de niveau 4 attendent alors très longtemps. La limite de 30 minutes les protège et réduit ce gain à environ 1 minute.
 Méthode, contreparties et limites : [results/README.md](results/README.md)
 
 ## ✅ Tests

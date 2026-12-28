@@ -4,7 +4,12 @@ Compare SmartEMS à la méthode simple (ambulance la plus proche à vol d'oiseau
 Les mêmes patients, heures et trafic sont soumis à chaque méthode :
   simple   : premier arrivé, premier servi ; ambulance la plus proche à vol d'oiseau
   trajet   : premier arrivé, premier servi ; ambulance au trajet réel le plus court
-  smartems : patient le plus urgent d'abord ; ambulance au trajet réel le plus court
+  strict   : patient le plus urgent d'abord ; ambulance au trajet réel le plus court
+  smartems : comme strict, mais un patient qui attend trop longtemps passe au niveau 5
+             (règle de l'application, voir store.MAX_WAIT_MINUTES)
+
+Après une mission, l'ambulance part de l'hôpital si un patient attend ; sinon elle
+rentre à sa base et reste disponible en chemin, comme dans l'application.
 
 C'est une simulation : les hypothèses ci-dessous ne viennent pas de données du SAMU.
 
@@ -23,7 +28,7 @@ from scipy.sparse.csgraph import dijkstra
 from emergency_generator import TUNIS_ZONES
 from hospitals import HOSPITALS
 from map_loader import load_tunis_map
-from store import STATIONS
+from store import MAX_WAIT_MINUTES, STATIONS
 from traffic import LEVELS, traffic_level
 from triage_scorer import URGENCY_LEVELS
 
@@ -35,7 +40,7 @@ HANDOVER_MINUTES = 20    # transmission du patient à l'hôpital
 FLEETS = (3, 6, 10)
 SEED = 2026
 
-METHODS = ("simple", "trajet", "smartems")
+METHODS = ("simple", "trajet", "strict", "smartems")
 SEVERE = [t for t, level in URGENCY_LEVELS.items() if level >= 4]
 # Les 3 bases de l'application, puis des bases supposées dans les autres zones
 EXTRA_ZONES = ["La Marsa", "Ben Arous", "Manouba", "La Soukra", "Bardo", "Ariana", "Centre Ville"]
@@ -61,7 +66,10 @@ def generate_day(rng):
 
 
 class TravelTimes:
-    """Temps de trajet en minutes entre bases, patients et hôpitaux, par niveau de trafic"""
+    """
+    Temps de trajet en minutes, par niveau de trafic.
+    to_patient : une ligne par point de départ possible (les bases, puis les hôpitaux).
+    """
 
     def __init__(self, G, bases, calls, hospitals):
         nodes = {n: i for i, n in enumerate(G)}
@@ -82,7 +90,7 @@ class TravelTimes:
             rows, cols = zip(*best)
             graph = csr_matrix((list(best.values()), (rows, cols)), shape=(len(nodes),) * 2)
             label = level["label"]
-            self.to_patient[label] = dijkstra(graph, indices=base)[:, call]
+            self.to_patient[label] = dijkstra(graph, indices=base + hospital)[:, call]
             self.to_hospital[label] = dijkstra(graph.T.tocsr(), indices=hospital)[:, call]
             self.to_base[label] = dijkstra(graph, indices=hospital)[:, base]
 
@@ -92,6 +100,9 @@ def simulate(calls, first_index, fleet, method, times, straight_line):
     Une journée. Retourne le délai de réponse (attente + trajet) de chaque appel.
     first_index : position du premier appel du jour dans les tableaux de temps.
     """
+    first_hospital = len(straight_line) - len(HOSPITALS)
+    place = list(range(fleet))  # ligne de la position de chaque ambulance ; au départ, sa base
+    trips = [0] * fleet  # nombre de missions, pour ignorer un retour à la base interrompu
     events = [(c["minute"], 0, i) for i, c in enumerate(calls)]
     heapq.heapify(events)
     free, waiting, response = set(range(fleet)), [], [None] * len(calls)
@@ -99,35 +110,46 @@ def simulate(calls, first_index, fleet, method, times, straight_line):
         now, kind, item = heapq.heappop(events)
         if kind == 0:
             waiting.append(item)
-        else:
+        elif kind == 1:
             free.add(item)
+        elif trips[item[0]] == item[1]:  # retour à la base terminé
+            place[item[0]] = item[0]
         while free and waiting:
-            if method == "smartems":
-                patient = min(waiting, key=lambda i: (-calls[i]["score"], i))
-            else:
-                patient = min(waiting)
+            def priority(i):
+                overdue = method == "smartems" and now - calls[i]["minute"] >= MAX_WAIT_MINUTES
+                level = 5 if overdue else calls[i]["score"]
+                return (-level if method in ("strict", "smartems") else 0, i)
+
+            patient = min(waiting, key=priority)
             waiting.remove(patient)
             column = first_index + patient
             label = traffic_level(int(now // 60) % 24)["label"]
             travel = times.to_patient[label][:, column]
             cost = straight_line[:, column] if method == "simple" else travel
-            ambulance = min(free, key=lambda a: (cost[a], a))
+            ambulance = min(free, key=lambda a: (cost[place[a]], a))
             free.remove(ambulance)
-            response[patient] = now + travel[ambulance] - calls[patient]["minute"]
+            minutes = travel[place[ambulance]]
+            response[patient] = now + minutes - calls[patient]["minute"]
 
             suitable = [h for h, x in enumerate(HOSPITALS) if calls[patient]["type"] in x["treats"]]
             hospital = min(suitable, key=lambda h: times.to_hospital[label][h, column])
-            back = (now + travel[ambulance] + ON_SCENE_MINUTES
-                    + times.to_hospital[label][hospital, column] + HANDOVER_MINUTES
-                    + times.to_base[label][hospital, ambulance])
+            place[ambulance] = first_hospital + hospital
+            trips[ambulance] += 1
+            back = (now + minutes + ON_SCENE_MINUTES
+                    + times.to_hospital[label][hospital, column] + HANDOVER_MINUTES)
             heapq.heappush(events, (back, 1, ambulance))
+        if kind == 1 and item in free:  # personne n'attend
+            label = traffic_level(int(now // 60) % 24)["label"]
+            home = now + times.to_base[label][place[item] - first_hospital, item]
+            heapq.heappush(events, (home, 2, (item, trips[item])))
     return response
 
 
 def summarize(days):
     """days : liste (par jour) de tableaux de délais"""
     values = np.concatenate(days)
-    return {"mean": float(values.mean()), "p90": float(np.percentile(values, 90))}
+    return {"mean": float(values.mean()), "p90": float(np.percentile(values, 90)),
+            "p99": float(np.percentile(values, 99))}
 
 
 def gain_interval(reference, other, rng):
@@ -152,7 +174,7 @@ def run(G):
         ox.distance.great_circle(b["lat"], b["lon"],
                                  np.array([c["lat"] for c in calls]),
                                  np.array([c["lon"] for c in calls]))
-        for b in BASES
+        for b in BASES + HOSPITALS
     ])
     starts = np.cumsum([0] + [len(d) for d in days[:-1]])
     critical = [np.array([c["score"] == 5 for c in d]) for d in days]
@@ -161,7 +183,7 @@ def run(G):
         "assumptions": {
             "days": DAYS, "calls": len(calls), "critical_calls": int(sum(c.sum() for c in critical)),
             "calls_per_hour": CALLS_PER_HOUR, "on_scene_minutes": ON_SCENE_MINUTES,
-            "handover_minutes": HANDOVER_MINUTES, "seed": SEED,
+            "handover_minutes": HANDOVER_MINUTES, "max_wait_minutes": MAX_WAIT_MINUTES, "seed": SEED,
         },
         "fleets": {},
     }

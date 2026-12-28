@@ -85,7 +85,11 @@ def test_driver_receives_and_completes_dispatched_mission():
     # (et AppTest garde des widgets disparus après st.rerun)
     for button in ["sur place", "Patient à bord", "Arrivé à l'hôpital", "terminée"]:
         click(login("AMB-02"), button)
-    assert "en attente" in login("AMB-02").info[0].value
+    idle = login("AMB-02")
+    assert "en attente" in idle.info[0].value
+    assert store.is_away(store.list_ambulances()[1])
+    click(idle, "retour à la base")
+    assert not store.is_away(store.list_ambulances()[1])
     dashboard.run()
     assert any("Aucune mission" in i.value for i in dashboard.info)
 

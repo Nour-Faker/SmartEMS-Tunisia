@@ -9,6 +9,8 @@ import sqlite3
 from contextlib import contextmanager
 from pathlib import Path
 
+from hospitals import get_hospital
+
 STATIONS = [
     {"id": "AMB-01", "driver": "Chauffeur 1", "lat": 36.8190, "lon": 10.1658},
     {"id": "AMB-02", "driver": "Chauffeur 2", "lat": 36.8500, "lon": 10.1900},
@@ -32,9 +34,13 @@ STATUS_LABELS = {
     "at_hospital": "🏥 À l'hôpital",
 }
 
+# Au-delà, un patient en attente passe au niveau de priorité maximal, pour ne pas
+# être doublé sans fin. Durée supposée : à fixer avec des médecins.
+MAX_WAIT_MINUTES = 30
+
 # Patient en attente : status = waiting, sans ambulance ni ETA
 # eta_minutes : temps de trajet de l'étape en cours (patient, puis hôpital)
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 CREATE_MISSIONS = """
 CREATE TABLE missions (
     id             INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -50,6 +56,14 @@ CREATE TABLE missions (
     created_at     TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
     hospital       TEXT,
     hour           INTEGER
+)
+"""
+# Dernière position connue ; absente = l'ambulance est encore à sa base
+CREATE_POSITIONS = """
+CREATE TABLE IF NOT EXISTS positions (
+    ambulance_id TEXT PRIMARY KEY,
+    lat          REAL NOT NULL,
+    lon          REAL NOT NULL
 )
 """
 # Interdit deux missions actives pour la même ambulance
@@ -77,6 +91,7 @@ def _prepare(conn):
             conn.execute("ALTER TABLE missions RENAME TO missions_old")
         conn.execute(CREATE_MISSIONS)
         conn.execute(CREATE_INDEX)
+        conn.execute(CREATE_POSITIONS)
         if old:
             columns = ", ".join(old)
             conn.execute(f"INSERT INTO missions ({columns}) SELECT {columns} FROM missions_old")
@@ -100,10 +115,16 @@ def _connect():
 
 
 def _missions(condition, *values):
-    """Missions, la plus urgente d'abord puis la plus ancienne"""
+    """
+    Missions, la plus urgente d'abord puis la plus ancienne.
+    overdue = 1 si le patient attend depuis trop longtemps : il passe au niveau 5.
+    """
     with _connect() as conn:
         rows = conn.execute(
-            f"SELECT * FROM missions WHERE {condition} ORDER BY triage_score DESC, id", values
+            "SELECT *, (status = 'waiting' AND created_at <= datetime('now', ?)) AS overdue"
+            f" FROM missions WHERE {condition}"
+            " ORDER BY CASE WHEN overdue THEN 5 ELSE triage_score END DESC, id",
+            (f"-{MAX_WAIT_MINUTES} minutes", *values),
         )
         return [dict(r) for r in rows]
 
@@ -127,9 +148,41 @@ def active_mission(ambulance_id):
 
 
 def list_ambulances():
-    """Ambulances avec leur statut : 'available' ou l'étape de leur mission"""
+    """
+    Ambulances avec leur dernière position connue et leur statut : 'available'
+    ou l'étape de leur mission. Après une mission, elles
+    partent de l'hôpital, jusqu'à ce que le chauffeur confirme le retour à la base.
+    """
     status = {m["ambulance_id"]: m["status"] for m in active_missions()}
-    return [{**s, "status": status.get(s["id"], "available")} for s in STATIONS]
+    with _connect() as conn:
+        positions = {
+            row["ambulance_id"]: {"lat": row["lat"], "lon": row["lon"]}
+            for row in conn.execute("SELECT * FROM positions")
+        }
+    return [
+        {**s, **positions.get(s["id"], {}), "status": status.get(s["id"], "available")}
+        for s in STATIONS
+    ]
+
+
+def _set_position(conn, ambulance_id, lat, lon):
+    conn.execute("INSERT OR REPLACE INTO positions VALUES (?, ?, ?)", (ambulance_id, lat, lon))
+
+
+def is_away(ambulance):
+    """Vrai si l'ambulance n'est pas à sa base"""
+    base = next(s for s in STATIONS if s["id"] == ambulance["id"])
+    return (ambulance["lat"], ambulance["lon"]) != (base["lat"], base["lon"])
+
+
+def return_to_base(ambulance_id):
+    """Sans effet si une mission vient d'être confiée à l'ambulance"""
+    with _connect() as conn:
+        conn.execute(
+            "DELETE FROM positions WHERE ambulance_id = ? AND NOT EXISTS"
+            " (SELECT 1 FROM missions WHERE ambulance_id = ? AND status != 'completed')",
+            (ambulance_id, ambulance_id),
+        )
 
 
 def create_mission(ambulance_id, alert, eta_minutes):
@@ -170,13 +223,21 @@ def assign_mission(mission_id, ambulance_id, eta_minutes):
 def advance_mission(mission_id, current_status):
     """
     Passe à l'étape suivante. Retourne False si la mission a changé entre-temps
-    (double clic, réinitialisation...).
+    (double clic, réinitialisation...). Une arrivée met à jour la position.
     """
     with _connect() as conn:
-        return conn.execute(
+        changed = conn.execute(
             "UPDATE missions SET status = ? WHERE id = ? AND status = ?",
             (NEXT_STATUS[current_status], mission_id, current_status),
         ).rowcount == 1
+        if changed:
+            m = conn.execute("SELECT * FROM missions WHERE id = ?", (mission_id,)).fetchone()
+            if current_status == "en_route":
+                _set_position(conn, m["ambulance_id"], m["patient_lat"], m["patient_lon"])
+            elif current_status == "to_hospital":
+                hospital = get_hospital(m["hospital"])
+                _set_position(conn, m["ambulance_id"], hospital["lat"], hospital["lon"])
+        return changed
 
 
 def start_transport(mission_id, hospital, eta_minutes):
@@ -203,15 +264,21 @@ def update_eta(mission_id, eta_minutes):
         conn.execute("UPDATE missions SET eta_minutes = ? WHERE id = ?", (eta_minutes, mission_id))
 
 
-def reassign_mission(mission_id, ambulance_id, eta_minutes):
-    """Transfère la mission. Retourne False si l'autre ambulance vient d'être prise"""
+def reassign_mission(mission_id, from_ambulance, position, ambulance_id, eta_minutes):
+    """
+    Transfère la mission. Retourne False si l'autre ambulance vient d'être prise.
+    position : endroit (lat, lon) où from_ambulance est bloquée.
+    """
     try:
         with _connect() as conn:
-            return conn.execute(
+            changed = conn.execute(
                 "UPDATE missions SET ambulance_id = ?, eta_minutes = ?"
-                " WHERE id = ? AND status = 'en_route'",
-                (ambulance_id, eta_minutes, mission_id),
+                " WHERE id = ? AND ambulance_id = ? AND status = 'en_route'",
+                (ambulance_id, eta_minutes, mission_id, from_ambulance),
             ).rowcount == 1
+            if changed:
+                _set_position(conn, from_ambulance, *position)
+            return changed
     except sqlite3.IntegrityError:
         return False
 
@@ -220,3 +287,4 @@ def reset():
     """Remet la démo à zéro"""
     with _connect() as conn:
         conn.execute("DELETE FROM missions")
+        conn.execute("DELETE FROM positions")
