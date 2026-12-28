@@ -201,20 +201,24 @@ def watch_missions(displayed):
     # Filet de sécurité : normalement le chauffeur qui se libère sert déjà la liste
     if store.waiting_missions() and len(store.active_missions()) < len(store.STATIONS):
         assign_waiting(load_tunis_map())
-    if (store.active_missions(), store.waiting_missions()) != displayed:
+    if (store.active_missions(), store.waiting_missions(), store.list_ambulances()) != displayed:
         st.rerun()
  
-watch_missions((missions, waiting))
+watch_missions((missions, waiting, ambulances))
  
 if waiting:
     st.subheader(f"⏳ Liste d'attente ({len(waiting)})")
-    st.caption("La prochaine ambulance libre part automatiquement vers le premier de la liste.")
+    st.caption(
+        "La prochaine ambulance libre part automatiquement vers le premier de la liste. "
+        f"Après {store.MAX_WAIT_MINUTES} min d'attente, un patient passe en priorité maximale."
+    )
     st.dataframe(pd.DataFrame([
         {
             "Ordre": i,
             "Mission": m["id"],
             "Type": m["emergency_type"],
             "Score": f"{m['triage_score']}/5",
+            "Priorité": "⏫ Attente trop longue" if m["overdue"] else "Selon le score",
             "Depuis": datetime.fromisoformat(m["created_at"]).replace(tzinfo=timezone.utc)
                       .astimezone().strftime("%H:%M")
         }
@@ -263,7 +267,8 @@ if st.session_state.decision:
         if decision["action"] == "dispatch":
             st.metric("⏱️ Temps d'arrivée", f"{decision['eta_minutes']} min")
     with col4:
-        if decision["action"] == "dispatch":
+        # Seulement pendant le trajet : ensuite l'ambulance n'est plus à son point de départ
+        if decision["action"] == "dispatch" and decision["ambulance_id"] in en_route:
             amb_chosen = next(a for a in ambulances if a["id"] == decision["ambulance_id"])
             distance = distance_km(
                 amb_chosen["lat"], amb_chosen["lon"],
@@ -308,9 +313,12 @@ if st.session_state.multiple_results:
 # ---- CARTE ----
 m = folium.Map(location=[36.8188, 10.1663], zoom_start=13)
  
-for amb in ambulances:
+for i, amb in enumerate(ambulances):
+    # Décale les ambulances garées au même hôpital, pour les voir toutes
+    same_place = sum((a["lat"], a["lon"]) == (amb["lat"], amb["lon"]) for a in ambulances[:i])
     folium.Marker(
-        location=[amb["lat"], amb["lon"]],
+        location=[amb["lat"], amb["lon"] + 0.002 * same_place],
+        z_index_offset=1000,
         popup=f"{amb['id']} — {store.STATUS_LABELS[amb['status']]}",
         icon=folium.Icon(color="blue" if amb["status"] == "available" else "gray", icon="plus-sign")
     ).add_to(m)

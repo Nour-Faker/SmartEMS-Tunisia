@@ -156,9 +156,64 @@ def test_mission_lifecycle_frees_the_ambulance():
 def test_mission_is_not_transferred_to_a_busy_ambulance():
     mission = store.create_mission("AMB-01", alert(), 1)
     store.create_mission("AMB-02", alert(), 1)
-    assert not store.reassign_mission(mission, "AMB-02", 1)
-    assert store.reassign_mission(mission, "AMB-03", 1)
-    assert store.list_ambulances()[0]["status"] == "available"
+    stuck = (36.81, 10.17)
+    assert not store.reassign_mission(mission, "AMB-01", stuck, "AMB-02", 1)
+    assert store.reassign_mission(mission, "AMB-01", stuck, "AMB-03", 1)
+    freed = store.list_ambulances()[0]
+    assert (freed["status"], freed["lat"], freed["lon"]) == ("available", *stuck)
+
+
+def position(index=0):
+    ambulance = store.list_ambulances()[index]
+    return ambulance["lat"], ambulance["lon"]
+
+
+def test_ambulance_position_follows_the_mission_until_reset():
+    base = (store.STATIONS[0]["lat"], store.STATIONS[0]["lon"])
+    a = alert()
+    mission = store.create_mission("AMB-01", a, 1)
+    assert position() == base
+    store.advance_mission(mission, "en_route")
+    assert position() == (a["patient_lat"], a["patient_lon"])
+    store.start_transport(mission, "Mongi Slim", 1)
+    store.advance_mission(mission, "to_hospital")
+    store.advance_mission(mission, "at_hospital")
+    hospital = hospitals.get_hospital("Mongi Slim")
+    assert position() == (hospital["lat"], hospital["lon"])
+    store.reset()
+    assert position() == base
+
+
+def test_next_dispatch_starts_from_the_hospital(G):
+    for ambulance, place in [("AMB-01", (36.80, 10.10)), ("AMB-02", (36.80, 10.10)),
+                             ("AMB-03", (36.80, 10.12))]:
+        with store._connect() as conn:
+            store._set_position(conn, ambulance, *place)
+    [(_, decision)] = dispatch_missions(G, [{**alert(), "patient_lat": 36.80, "patient_lon": 10.12}])
+    assert (decision["ambulance_id"], decision["eta_minutes"]) == ("AMB-03", 0)
+
+
+def test_return_to_base_is_ignored_during_a_mission():
+    mission = store.create_mission("AMB-01", alert(), 1)
+    store.advance_mission(mission, "en_route")
+    store.return_to_base("AMB-01")
+    assert store.is_away(store.list_ambulances()[0])
+
+
+def wait_since(mission, minutes):
+    with store._connect() as conn:
+        conn.execute("UPDATE missions SET created_at = datetime('now', ?) WHERE id = ?",
+                     (f"-{minutes} minutes", mission))
+
+
+def test_patient_waiting_too_long_is_no_longer_overtaken():
+    level4 = store.create_mission(None, alert("respiratory", 4), None)
+    level5 = store.create_mission(None, alert("stroke", 5), None)
+    wait_since(level4, store.MAX_WAIT_MINUTES - 1)
+    assert [m["id"] for m in store.waiting_missions()] == [level5, level4]
+    wait_since(level4, store.MAX_WAIT_MINUTES + 1)
+    assert [m["id"] for m in store.waiting_missions()] == [level4, level5]
+    assert store.waiting_missions()[0]["triage_score"] == 4  # le score médical ne change pas
 
 
 def test_first_version_database_is_upgraded_without_losing_missions(tmp_path, monkeypatch):
