@@ -23,6 +23,7 @@ SmartEMS Tunisia est un système intelligent qui :
 
 ## 🏗️ Architecture
 SmartEMS-Tunisia/
+├── smartems/config.py     # Tous les réglages, avec leur source
 ├── smartems/domain/       # Modèles validés (pas encore utilisés par l'application)
 ├── map_loader.py          # Carte réelle du Grand Tunis (OSMnx)
 ├── router.py              # Algorithme de Dijkstra + reroutage dynamique

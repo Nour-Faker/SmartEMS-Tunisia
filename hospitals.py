@@ -1,22 +1,7 @@
-"""
-Hôpitaux et choix de la destination.
-
-Positions : OpenStreetMap. Les spécialités sont une hypothèse de démo,
-à faire valider par le SAMU avant tout usage réel.
-"""
+"""Choix de l'hôpital de destination (liste et spécialités : smartems/config.py)"""
 from router import calculate_route
+from smartems.config import HOSPITALS
 
-GENERAL = {"cardiac_arrest", "respiratory", "severe_accident", "minor_accident", "fall", "general"}
-
-HOSPITALS = [
-    {"name": "Charles Nicolle", "lat": 36.80283, "lon": 10.16135, "treats": GENERAL},
-    {"name": "La Rabta", "lat": 36.80230, "lon": 10.15503,
-     "treats": {"cardiac_arrest", "respiratory", "general"}},
-    {"name": "Mongi Slim", "lat": 36.86707, "lon": 10.29109, "treats": GENERAL},
-    {"name": "Institut de Neurologie", "lat": 36.80103, "lon": 10.15829, "treats": {"stroke"}},
-    {"name": "Traumatologie Ben Arous", "lat": 36.74734, "lon": 10.21418,
-     "treats": {"severe_accident", "minor_accident", "fall"}},
-]
 
 def get_hospital(name):
     return next(h for h in HOSPITALS if h["name"] == name)

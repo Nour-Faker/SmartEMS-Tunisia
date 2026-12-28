@@ -2,10 +2,10 @@ from datetime import datetime
 
 from dispatcher import dispatch
 from map_loader import load_tunis_map
-from store import STATIONS
+from smartems.config import ASSUMED_DISTANCE_KM, DEFAULT_PATIENT, STATIONS
 from triage_scorer import calculate_triage_score
 
-# Ambulances de la démo (positions supposées, voir store.py)
+# Ambulances de la démo (positions supposées, voir smartems/config.py)
 ambulances = [{**station, "status": "available"} for station in STATIONS]
 
 def handle_alert(emergency_type, patient_lat, patient_lon):
@@ -14,11 +14,8 @@ def handle_alert(emergency_type, patient_lat, patient_lon):
     # Charge la carte
     G = load_tunis_map()
 
-    # Calcule distance approx vers centre Tunis
-    distance_km = 5  # simplifié
-
     # Score de triage
-    triage = calculate_triage_score(emergency_type, distance_km)
+    triage = calculate_triage_score(emergency_type, ASSUMED_DISTANCE_KM)
     print(f"📊 Score triage : {triage['score']}/5 → {triage['action']}")
 
     # Dispatch
@@ -43,6 +40,6 @@ def handle_alert(emergency_type, patient_lat, patient_lon):
 if __name__ == "__main__":
     handle_alert(
     emergency_type="cardiac_arrest",
-    patient_lat=36.8350,
-    patient_lon=10.1900
+    patient_lat=DEFAULT_PATIENT[0],
+    patient_lon=DEFAULT_PATIENT[1]
 )

@@ -7,10 +7,19 @@ from streamlit_folium import st_folium
 
 import store
 from dispatcher import assign_waiting, current_decision, dispatch_missions
-from emergency_generator import generate_emergencies
-from hospitals import HOSPITALS
+from emergency_generator import EMERGENCY_TYPES, generate_emergencies
 from map_loader import load_tunis_map
 from router import calculate_route, distance_km, is_covered
+from smartems.config import (
+    ASSUMED_DISTANCE_KM,
+    DEFAULT_PATIENT,
+    HOSPITALS,
+    MAP_CENTER,
+    MAX_LEVEL,
+    MAX_WAIT_MINUTES,
+    REFRESH_SECONDS,
+    STATIONS,
+)
 from traffic import traffic_level
 from triage_scorer import calculate_triage_score
 
@@ -35,9 +44,9 @@ if "route_coords" not in st.session_state:
 if "df" not in st.session_state:
     st.session_state.df = None
 if "patient_lat" not in st.session_state:
-    st.session_state.patient_lat = 36.8350
+    st.session_state.patient_lat = DEFAULT_PATIENT[0]
 if "patient_lon" not in st.session_state:
-    st.session_state.patient_lon = 10.1900
+    st.session_state.patient_lon = DEFAULT_PATIENT[1]
 if "amb_chosen_id" not in st.session_state:
     st.session_state.amb_chosen_id = None
 if "multiple_results" not in st.session_state:
@@ -49,12 +58,9 @@ ambulances = store.list_ambulances()
 
 # ---- SIDEBAR ----
 st.sidebar.title("🚨 Simuler une Alerte")
-emergency_type = st.sidebar.selectbox("Type d'urgence", [
-    "cardiac_arrest", "stroke", "severe_accident",
-    "respiratory", "minor_accident", "fall", "general"
-])
-patient_lat = st.sidebar.number_input("Latitude patient", value=36.8350, format="%.5f")
-patient_lon = st.sidebar.number_input("Longitude patient", value=10.1900, format="%.5f")
+emergency_type = st.sidebar.selectbox("Type d'urgence", EMERGENCY_TYPES)
+patient_lat = st.sidebar.number_input("Latitude patient", value=DEFAULT_PATIENT[0], format="%.5f")
+patient_lon = st.sidebar.number_input("Longitude patient", value=DEFAULT_PATIENT[1], format="%.5f")
 if "hour" not in st.session_state:
     st.session_state.hour = datetime.now().hour
 hour = st.sidebar.slider("Heure de la journée", 0, 23, key="hour", format="%dh")
@@ -89,7 +95,7 @@ if simulate:
     st.session_state.multiple_routes = []
 
     G = load_tunis_map()
-    triage = calculate_triage_score(emergency_type, distance_km=5)
+    triage = calculate_triage_score(emergency_type, distance_km=ASSUMED_DISTANCE_KM)
     score = triage["score"]
 
     alert = {
@@ -145,7 +151,7 @@ if simulate_multiple:
     alerts = [
         {
             "emergency_type": emg["type"],
-            "triage_score": calculate_triage_score(emg["type"], distance_km=5)["score"],
+            "triage_score": calculate_triage_score(emg["type"], distance_km=ASSUMED_DISTANCE_KM)["score"],
             "patient_lat": emg["lat"],
             "patient_lon": emg["lon"],
             "hour": hour,
@@ -188,7 +194,7 @@ if simulate_multiple:
                     "coords": coords,
                     "emg_id": emg["id"],
                     "ambulance_id": decision["ambulance_id"],
-                    "color": "red" if score == 5 else "orange"
+                    "color": "red" if score == MAX_LEVEL else "orange"
                 })
 
 # ---- SUIVI EN DIRECT ----
@@ -198,10 +204,10 @@ waiting = store.waiting_missions()
 
 # N'affiche rien : surveille seulement, puis redessine la page si quelque chose
 # a changé
-@st.fragment(run_every=3)
+@st.fragment(run_every=REFRESH_SECONDS)
 def watch_missions(displayed):
     # Filet de sécurité : normalement le chauffeur qui se libère sert déjà la liste
-    if store.waiting_missions() and len(store.active_missions()) < len(store.STATIONS):
+    if store.waiting_missions() and len(store.active_missions()) < len(STATIONS):
         assign_waiting(load_tunis_map())
     if (store.active_missions(), store.waiting_missions(), store.list_ambulances()) != displayed:
         st.rerun()
@@ -212,7 +218,7 @@ if waiting:
     st.subheader(f"⏳ Liste d'attente ({len(waiting)})")
     st.caption(
         "La prochaine ambulance libre part automatiquement vers le premier de la liste. "
-        f"Après {store.MAX_WAIT_MINUTES} min d'attente, un patient passe en priorité maximale."
+        f"Après {MAX_WAIT_MINUTES} min d'attente, un patient passe en priorité maximale."
     )
     st.dataframe(pd.DataFrame([
         {
@@ -316,7 +322,7 @@ if st.session_state.multiple_results:
     st.dataframe(df_multi, use_container_width=True)
 
 # ---- CARTE ----
-m = folium.Map(location=[36.8188, 10.1663], zoom_start=13)
+m = folium.Map(location=MAP_CENTER, zoom_start=13)
 
 for i, amb in enumerate(ambulances):
     # Décale les ambulances garées au même hôpital, pour les voir toutes

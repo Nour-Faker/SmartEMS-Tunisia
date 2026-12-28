@@ -24,7 +24,7 @@ def main():
 
     from map_loader import load_tunis_map
     from router import calculate_route
-    from store import STATIONS
+    from smartems.config import STATIONS
     calculate_route(load_tunis_map(), STATIONS[0]["lat"], STATIONS[0]["lon"],
                     STATIONS[1]["lat"], STATIONS[1]["lon"])
 

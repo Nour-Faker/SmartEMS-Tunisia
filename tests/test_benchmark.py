@@ -11,7 +11,7 @@ from router import calculate_route
 class FakeTimes:
     """Temps donnés depuis les bases ; 4 min depuis un hôpital ; trafic sans effet"""
     def __init__(self, from_bases):
-        labels = [level["label"] for level in benchmark.LEVELS.values()]
+        labels = [level["label"] for level in benchmark.TRAFFIC_LEVELS.values()]
         shape = (len(benchmark.HOSPITALS), len(from_bases[0]))
         self.to_patient = {k: np.vstack([from_bases, np.full(shape, 4.0)]) for k in labels}
         self.to_hospital = {k: np.full(shape, 5.0) for k in labels}

@@ -4,9 +4,10 @@ from streamlit_folium import st_folium
 
 import store
 from dispatcher import assign_waiting
-from hospitals import HOSPITALS, choose_hospital, get_hospital
+from hospitals import choose_hospital, get_hospital
 from map_loader import load_tunis_map
 from router import calculate_route, crossroads_near_middle, edge_ahead, reroute
+from smartems.config import HOSPITALS, MAP_CENTER, REFRESH_SECONDS, STATIONS
 from traffic import traffic_level
 
 st.set_page_config(page_title="SmartEMS - Chauffeur", page_icon="🚑", layout="wide")
@@ -44,7 +45,7 @@ if not st.session_state.logged_in:
 
         amb_choice = st.selectbox(
             "Numéro d'ambulance",
-            [s["id"] for s in store.STATIONS],
+            [s["id"] for s in STATIONS],
             index=0
         )
 
@@ -98,7 +99,7 @@ else:
     mission = store.active_mission(amb_id)
 
     # ---- SUIVI EN DIRECT ----
-    @st.fragment(run_every=3)
+    @st.fragment(run_every=REFRESH_SECONDS)
     def watch_mission(displayed):
         # Nouvelle mission, transfert ou réinitialisation par le dispatcher
         if store.active_mission(amb_id) != displayed:
@@ -312,7 +313,7 @@ else:
             st.error("❌ Aucun hôpital accessible ! Contactez le dispatcher.")
 
     # ---- CARTE ----
-    m = folium.Map(location=[36.8188, 10.1663], zoom_start=13)
+    m = folium.Map(location=MAP_CENTER, zoom_start=13)
 
     folium.Marker(
         location=[amb_data["lat"], amb_data["lon"]],

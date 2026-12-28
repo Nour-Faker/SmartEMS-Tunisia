@@ -3,9 +3,9 @@ from itertools import pairwise
 import networkx as nx
 import osmnx as ox
 
+from smartems.config import COVERAGE_METERS, DEFAULT_TRAVEL_TIME
 from traffic import traffic_level
 
-DEFAULT_TRAVEL_TIME = 60
 
 def get_nearest_node(G, lat, lon):
     return ox.distance.nearest_nodes(G, lon, lat)
@@ -14,7 +14,7 @@ def distance_km(lat1, lon1, lat2, lon2):
     """Distance à vol d'oiseau"""
     return round(ox.distance.great_circle(lat1, lon1, lat2, lon2) / 1000, 2)
 
-def is_covered(G, lat, lon, max_meters=1000):
+def is_covered(G, lat, lon, max_meters=COVERAGE_METERS):
     """Faux si aucune route de la carte ne passe près de ce point"""
     node = G.nodes[get_nearest_node(G, lat, lon)]
     return ox.distance.great_circle(lat, lon, node["y"], node["x"]) <= max_meters

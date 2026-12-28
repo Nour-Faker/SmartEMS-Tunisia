@@ -1,13 +1,5 @@
-# Mapping type urgence → niveau de base
-URGENCY_LEVELS = {
-    "cardiac_arrest": 5,
-    "stroke": 5,
-    "severe_accident": 4,
-    "respiratory": 4,
-    "minor_accident": 3,
-    "fall": 2,
-    "general": 1
-}
+from smartems.config import FAR_PATIENT_KM, MAX_LEVEL, UNKNOWN_TYPE_LEVEL, URGENCY_LEVELS
+
 
 def calculate_triage_score(emergency_type, distance_km):
     """
@@ -16,12 +8,12 @@ def calculate_triage_score(emergency_type, distance_km):
     il agit sur le temps de trajet (voir traffic.py)
     """
     # Score de base selon type
-    base_score = URGENCY_LEVELS.get(emergency_type, 3)
+    base_score = URGENCY_LEVELS.get(emergency_type, UNKNOWN_TYPE_LEVEL)
 
     # Bonus si patient loin (risque accru)
-    distance_bonus = 1 if distance_km > 10 else 0
+    distance_bonus = 1 if distance_km > FAR_PATIENT_KM else 0
 
-    final_score = min(5, base_score + distance_bonus)
+    final_score = min(MAX_LEVEL, base_score + distance_bonus)
 
     return {
         "score": final_score,

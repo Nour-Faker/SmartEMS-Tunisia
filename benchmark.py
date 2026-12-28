@@ -6,12 +6,12 @@ Les mêmes patients, heures et trafic sont soumis à chaque méthode :
   trajet   : premier arrivé, premier servi ; ambulance au trajet réel le plus court
   strict   : patient le plus urgent d'abord ; ambulance au trajet réel le plus court
   smartems : comme strict, mais un patient qui attend trop longtemps passe au niveau 5
-             (règle de l'application, voir store.MAX_WAIT_MINUTES)
+             (règle de l'application, voir MAX_WAIT_MINUTES)
 
 Après une mission, l'ambulance part de l'hôpital si un patient attend ; sinon elle
 rentre à sa base et reste disponible en chemin, comme dans l'application.
 
-C'est une simulation : les hypothèses ci-dessous ne viennent pas de données du SAMU.
+C'est une simulation : ses hypothèses (smartems/config.py) ne viennent pas de données du SAMU.
 
 Lancer : py benchmark.py
 """
@@ -25,23 +25,28 @@ import osmnx as ox
 from scipy.sparse import csr_matrix
 from scipy.sparse.csgraph import dijkstra
 
-from emergency_generator import TUNIS_ZONES
-from hospitals import HOSPITALS
 from map_loader import load_tunis_map
-from store import MAX_WAIT_MINUTES, STATIONS
-from traffic import LEVELS, traffic_level
-from triage_scorer import URGENCY_LEVELS
-
-# ---- HYPOTHÈSES ----
-DAYS = 30                # journées simulées, indépendantes
-CALLS_PER_HOUR = 2       # appels graves (niveaux 4 et 5) dans tout le Grand Tunis
-ON_SCENE_MINUTES = 15
-HANDOVER_MINUTES = 20    # transmission du patient à l'hôpital
-FLEETS = (3, 6, 10)
-SEED = 2026
+from smartems.config import (
+    AMBULANCE_LEVEL,
+    CALLS_PER_HOUR,
+    DAYS,
+    FLEETS,
+    HANDOVER_MINUTES,
+    HOSPITALS,
+    MAX_LEVEL,
+    MAX_WAIT_MINUTES,
+    ON_SCENE_MINUTES,
+    SEED,
+    STATIONS,
+    TRAFFIC_LEVELS,
+    TUNIS_ZONES,
+    URGENCY_LEVELS,
+    ZONE_SPREAD,
+)
+from traffic import traffic_level
 
 METHODS = ("simple", "trajet", "strict", "smartems")
-SEVERE = [t for t, level in URGENCY_LEVELS.items() if level >= 4]
+SEVERE = [t for t, level in URGENCY_LEVELS.items() if level >= AMBULANCE_LEVEL]
 # Les 3 bases de l'application, puis des bases supposées dans les autres zones
 EXTRA_ZONES = ["La Marsa", "Ben Arous", "Manouba", "La Soukra", "Bardo", "Ariana", "Centre Ville"]
 BASES = STATIONS + [
@@ -60,8 +65,8 @@ def generate_day(rng):
         zone, kind = rng.choice(TUNIS_ZONES), rng.choice(SEVERE)
         calls.append({
             "minute": minute, "type": kind, "score": URGENCY_LEVELS[kind],
-            "lat": zone["lat"] + rng.uniform(-0.01, 0.01),
-            "lon": zone["lon"] + rng.uniform(-0.01, 0.01),
+            "lat": zone["lat"] + rng.uniform(-ZONE_SPREAD, ZONE_SPREAD),
+            "lon": zone["lon"] + rng.uniform(-ZONE_SPREAD, ZONE_SPREAD),
         })
 
 
@@ -81,7 +86,7 @@ class TravelTimes:
 
         base, call, hospital = snap(bases), snap(calls), snap(hospitals)
         self.to_patient, self.to_hospital, self.to_base = {}, {}, {}
-        for level in LEVELS.values():
+        for level in TRAFFIC_LEVELS.values():
             best = {}
             for u, v, d in G.edges(data=True):
                 key = nodes[u], nodes[v]
@@ -117,7 +122,7 @@ def simulate(calls, first_index, fleet, method, times, straight_line):
         while free and waiting:
             def priority(i, now=now):
                 overdue = method == "smartems" and now - calls[i]["minute"] >= MAX_WAIT_MINUTES
-                level = 5 if overdue else calls[i]["score"]
+                level = MAX_LEVEL if overdue else calls[i]["score"]
                 return (-level if method in ("strict", "smartems") else 0, i)
 
             patient = min(waiting, key=priority)
@@ -177,7 +182,7 @@ def run(G):
         for b in BASES + HOSPITALS
     ])
     starts = np.cumsum([0] + [len(d) for d in days[:-1]])
-    critical = [np.array([c["score"] == 5 for c in d]) for d in days]
+    critical = [np.array([c["score"] == MAX_LEVEL for c in d]) for d in days]
 
     results = {
         "assumptions": {

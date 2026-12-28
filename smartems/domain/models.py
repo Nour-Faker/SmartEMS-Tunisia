@@ -10,10 +10,12 @@ from typing import Annotated
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from smartems.config import MAX_LEVEL, MIN_LEVEL
+
 Latitude = Annotated[float, Field(ge=-90, le=90, allow_inf_nan=False)]
 Longitude = Annotated[float, Field(ge=-180, le=180, allow_inf_nan=False)]
 # strict : True ou "5" ne sont pas des scores
-TriageScore = Annotated[int, Field(ge=1, le=5, strict=True)]
+TriageScore = Annotated[int, Field(ge=MIN_LEVEL, le=MAX_LEVEL, strict=True)]
 Hour = Annotated[int, Field(ge=0, le=23, strict=True)]
 Minutes = Annotated[float, Field(ge=0, allow_inf_nan=False)]
 AmbulanceId = Annotated[str, Field(min_length=1)]

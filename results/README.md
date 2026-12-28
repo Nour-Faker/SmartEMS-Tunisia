@@ -57,8 +57,8 @@ Délais en minutes. Un gain négatif signifie une attente plus longue avec Smart
 
 ## Limites
 - C'est une simulation, pas une mesure sur de vrais appels du SAMU.
-- Hypothèses : 2 appels graves par heure, 15 minutes sur place, 20 minutes à l'hôpital, trafic de `traffic.py`,
-  hôpitaux de `hospitals.py`, emplacements supposés pour les bases 4 à 10.
+- Hypothèses : 2 appels graves par heure, 15 minutes sur place, 20 minutes à l'hôpital, trafic, hôpitaux
+  et autres réglages de `smartems/config.py`, emplacements supposés pour les bases 4 à 10.
 - Une ambulance qui se libère part de l'hôpital si un patient attend. Sinon elle rentre à sa base ; un appel reçu
   en chemin est calculé depuis l'hôpital, comme dans l'application.
 - L'application calcule le trafic à l'heure de l'alerte ; la simulation, à l'heure du départ.

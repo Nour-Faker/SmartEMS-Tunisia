@@ -10,13 +10,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from hospitals import get_hospital
-
-# Positions supposées pour la démo, pas les vraies bases du SAMU
-STATIONS = [
-    {"id": "AMB-01", "driver": "Chauffeur 1", "lat": 36.8190, "lon": 10.1658},
-    {"id": "AMB-02", "driver": "Chauffeur 2", "lat": 36.8500, "lon": 10.1900},
-    {"id": "AMB-03", "driver": "Chauffeur 3", "lat": 36.8000, "lon": 10.1800},
-]
+from smartems.config import MAX_LEVEL, MAX_WAIT_MINUTES, STATIONS
 
 # Étapes confirmées par le chauffeur. on_scene -> to_hospital passe par
 # start_transport, car il faut choisir un hôpital.
@@ -34,10 +28,6 @@ STATUS_LABELS = {
     "to_hospital": "🚨 Vers l'hôpital",
     "at_hospital": "🏥 À l'hôpital",
 }
-
-# Au-delà, un patient en attente passe au niveau de priorité maximal, pour ne pas
-# être doublé sans fin. Durée supposée : à fixer avec des médecins.
-MAX_WAIT_MINUTES = 30
 
 # Patient en attente : status = waiting, sans ambulance ni ETA
 # eta_minutes : temps de trajet de l'étape en cours (patient, puis hôpital)
@@ -118,14 +108,14 @@ def _connect():
 def _missions(condition, *values):
     """
     Missions, la plus urgente d'abord puis la plus ancienne.
-    overdue = 1 si le patient attend depuis trop longtemps : il passe au niveau 5.
+    overdue = 1 si le patient attend depuis trop longtemps : il passe au niveau maximal.
     """
     with _connect() as conn:
         rows = conn.execute(
             "SELECT *, (status = 'waiting' AND created_at <= datetime('now', ?)) AS overdue"
             f" FROM missions WHERE {condition}"
-            " ORDER BY CASE WHEN overdue THEN 5 ELSE triage_score END DESC, id",
-            (f"-{MAX_WAIT_MINUTES} minutes", *values),
+            " ORDER BY CASE WHEN overdue THEN ? ELSE triage_score END DESC, id",
+            (f"-{MAX_WAIT_MINUTES} minutes", *values, MAX_LEVEL),
         )
         return [dict(r) for r in rows]
 

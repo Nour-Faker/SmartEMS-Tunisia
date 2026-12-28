@@ -6,13 +6,9 @@ from pathlib import Path
 
 import osmnx as ox
 
+from smartems.config import MAJOR_ROADS, MAP_BOUNDS
+
 MAP_FILE = Path(__file__).resolve().parent / "data" / "tunis_graph.pkl"
-
-# Grand Tunis : ouest, sud, est, nord
-GRAND_TUNIS = (10.05, 36.70, 10.36, 36.93)
-
-# Grands axes, plus touchés par les embouteillages
-MAJOR_ROADS = {"motorway", "trunk", "primary", "secondary"}
 
 @lru_cache(maxsize=1)
 def load_tunis_map():
@@ -29,7 +25,7 @@ def build_map(path=MAP_FILE, attempts=8):
     ox.settings.requests_timeout = 60
     for attempt in range(1, attempts + 1):
         try:
-            G = ox.graph_from_bbox(GRAND_TUNIS, network_type="drive")
+            G = ox.graph_from_bbox(MAP_BOUNDS, network_type="drive")
             break
         except OSError as error:  # erreurs réseau de requests
             if attempt == attempts:

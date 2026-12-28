@@ -1,5 +1,6 @@
 import store
 from router import calculate_route
+from smartems.config import AMBULANCE_LEVEL, CLINIC_LEVEL
 
 
 def find_best_ambulance(G, ambulances, patient_lat, patient_lon, hour=None):
@@ -41,11 +42,11 @@ def dispatch(G, ambulances, alert):
     score = alert["triage_score"]
 
     # Niveaux 1-2 : pas de dispatch
-    if score <= 2:
+    if score < CLINIC_LEVEL:
         return {"action": "notify_family", "ambulance": None}
 
     # Niveau 3 : clinique seulement
-    if score == 3:
+    if score < AMBULANCE_LEVEL:
         return {"action": "notify_clinic", "ambulance": None}
 
     # Niveaux 4-5 : dispatch ambulance
@@ -107,7 +108,7 @@ def dispatch_missions(G, alerts):
     """
     ordered = sorted(alerts, key=lambda a: a["triage_score"], reverse=True)
     queued = [
-        store.create_mission(None, alert, None) if alert["triage_score"] >= 4 else None
+        store.create_mission(None, alert, None) if alert["triage_score"] >= AMBULANCE_LEVEL else None
         for alert in ordered
     ]
     assign_waiting(G)

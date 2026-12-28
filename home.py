@@ -1,6 +1,6 @@
 import streamlit as st
 
-from hospitals import HOSPITALS
+from smartems.config import HOSPITALS
 
 
 def accueil():

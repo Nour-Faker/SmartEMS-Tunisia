@@ -1,26 +1,8 @@
 import random
 
-# Zones de Tunis avec coordonnées réalistes
-TUNIS_ZONES = [
-    {"name": "Centre Ville",    "lat": 36.8188, "lon": 10.1663},
-    {"name": "Ariana",          "lat": 36.8625, "lon": 10.1956},
-    {"name": "La Marsa",        "lat": 36.8878, "lon": 10.3247},
-    {"name": "Ben Arous",       "lat": 36.7533, "lon": 10.2289},
-    {"name": "Manouba",         "lat": 36.8100, "lon": 10.0969},
-    {"name": "Bardo",           "lat": 36.8094, "lon": 10.1408},
-    {"name": "El Menzah",       "lat": 36.8450, "lon": 10.1850},
-    {"name": "La Soukra",       "lat": 36.8742, "lon": 10.2156},
-]
+from smartems.config import TUNIS_ZONES, URGENCY_LEVELS, ZONE_SPREAD
 
-EMERGENCY_TYPES = [
-    "cardiac_arrest",
-    "stroke",
-    "severe_accident",
-    "respiratory",
-    "minor_accident",
-    "fall",
-    "general"
-]
+EMERGENCY_TYPES = list(URGENCY_LEVELS)
 
 def generate_emergencies(n=3):
     """
@@ -31,8 +13,8 @@ def generate_emergencies(n=3):
 
     for i, zone in enumerate(zones):
         # Ajoute un petit décalage aléatoire pour varier les positions
-        lat_offset = random.uniform(-0.01, 0.01)
-        lon_offset = random.uniform(-0.01, 0.01)
+        lat_offset = random.uniform(-ZONE_SPREAD, ZONE_SPREAD)
+        lon_offset = random.uniform(-ZONE_SPREAD, ZONE_SPREAD)
 
         emergency = {
             "id": f"EMG-{i+1}",
