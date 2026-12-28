@@ -41,6 +41,7 @@ def test_emergency_accepts_the_limits_of_the_triage_scale(score):
     ("patient_lat", math.nan),
     ("patient_lon", 180.1),
     ("patient_lon", math.inf),
+    ("waiting_minutes", -1),
     ("hour", -1),
     ("hour", 24),
     ("emergency_type", "strok"),

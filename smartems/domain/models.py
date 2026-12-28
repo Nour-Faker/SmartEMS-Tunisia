@@ -51,6 +51,7 @@ class Emergency(DomainModel):
     patient_lat: Latitude
     patient_lon: Longitude
     hour: Hour | None = None  # None : trafic fluide
+    waiting_minutes: Minutes = 0  # attente au moment de la décision
 
 
 class Ambulance(DomainModel):
